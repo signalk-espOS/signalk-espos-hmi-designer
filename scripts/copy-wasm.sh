@@ -26,7 +26,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC_DEFAULT="${REPO_ROOT}/../espos-p4-cockpit-wasm/public"
 SRC="${JLP_WASM_DIR:-$SRC_DEFAULT}"
 DEST="${REPO_ROOT}/webapp/public/wasm"
-JLP_WASM_REF="${JLP_WASM_REF:-123b971634f2639df1e7aaa3052ca7c7cb6b4e30}"
+JLP_WASM_REF="${JLP_WASM_REF:-8b4371e88fa874ae34bc1e23eb9365f723f8a26d}"
 RAW_BASE="${JLP_WASM_URL:-https://raw.githubusercontent.com/signalk-espOS/espos-p4-cockpit-wasm/${JLP_WASM_REF}/public}"
 
 require_flag="$(printf '%s' "${REQUIRE_WASM:-}" | tr '[:upper:]' '[:lower:]')"
