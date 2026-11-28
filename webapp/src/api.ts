@@ -5,6 +5,7 @@ import { collectPathInfo, type PathInfo } from './pathSearch'
 import {
   isHelloResponse,
   SCHEMA_VERSION,
+  type DisplayConfig,
   type HelloResponse,
   type Layout
 } from './schema'
@@ -588,6 +589,23 @@ export async function fetchNotifications(
  *   "value / <N>"      -> scale=1/N offset=0
  * Anything else stays identity and the user can fix it.
  */
+/** A display block with the path's defaults in every field still at its
+ *  own default; a field the user set stays. */
+export function fillDisplay(
+  cur: DisplayConfig | undefined,
+  d: DisplayDefaults
+): DisplayConfig {
+  const c = cur ?? {}
+  return {
+    ...c,
+    unit: c.unit && c.unit !== '' ? c.unit : d.unit,
+    scale: c.scale !== undefined && c.scale !== 1 ? c.scale : d.scale,
+    offset: c.offset !== undefined && c.offset !== 0 ? c.offset : d.offset,
+    decimals:
+      c.decimals !== undefined && c.decimals !== 1 ? c.decimals : d.decimals
+  }
+}
+
 export function deriveDisplayDefaults(meta: PathMeta): DisplayDefaults | null {
   if (!meta.displayUnits) return null
   const du = meta.displayUnits

@@ -78,6 +78,7 @@ import {
 import {
   deriveDisplayDefaults,
   deviceLabel,
+  fillDisplay,
   checkServerAccess,
   fetchDevices,
   isServerAccessEntry,
@@ -1212,7 +1213,8 @@ export function App(): React.JSX.Element {
       setScreen((prev) => ({
         ...prev,
         widgets: prev.widgets.map((w) => {
-          if (w.id !== id) return w
+          // The bind may have been changed again before this fetch resolved.
+          if (w.id !== id || !('bind' in w) || w.bind !== path) return w
           // Only widgets that have a display block get prefilled.
           if (
             w.type !== 'label' &&
@@ -1335,29 +1337,18 @@ export function App(): React.JSX.Element {
       if (field !== 'bind2') return
       const d = deriveDisplayDefaults(meta)
       if (!d) return
-      setScreen((prev) => ({
-        ...prev,
-        widgets: prev.widgets.map((w) => {
-          if (w.id !== id || w.type !== 'trend' || w.bind2 !== bind) return w
-          const cur = w.display2 ?? {}
-          return {
-            ...w,
-            display2: {
-              ...cur,
-              unit: cur.unit ? cur.unit : d.unit,
-              scale:
-                cur.scale !== undefined && cur.scale !== 1
-                  ? cur.scale
-                  : d.scale,
-              offset:
-                cur.offset !== undefined && cur.offset !== 0
-                  ? cur.offset
-                  : d.offset,
-              decimals: cur.decimals ?? d.decimals
-            }
-          }
-        })
-      }))
+      // By id on every screen: the screens may have been reordered or the
+      // active one changed while the fetch ran.
+      setScreens((prev) =>
+        prev.map((scr) => ({
+          ...scr,
+          widgets: scr.widgets.map((w) =>
+            w.id === id && w.type === 'trend' && w.bind2 === bind
+              ? { ...w, display2: fillDisplay(w.display2, d) }
+              : w
+          )
+        }))
+      )
     })
   }
 
@@ -1609,8 +1600,12 @@ export function App(): React.JSX.Element {
             setScreens((prev) =>
               prev.map((s) => ({
                 ...s,
-                widgets: s.widgets.map((wid) => {
-                  if (wid.id !== widId) return wid
+                widgets: s.widgets.map((w0) => {
+                  if (w0.id !== widId) return w0
+                  const wid =
+                    w0.type === 'trend' && w0.bind2 === p
+                      ? { ...w0, display2: fillDisplay(w0.display2, d) }
+                      : w0
                   if (wid.type === 'bargroup') {
                     const bars2 = wid.bars.map((b) => {
                       if (b.bind !== p) return b

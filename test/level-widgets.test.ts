@@ -9,6 +9,7 @@ import type {
   TrendWidget,
   Widget
 } from '../webapp/src/schema'
+import { fillDisplay } from '../webapp/src/api'
 import { bindsOf, siblingBinds } from '../webapp/src/widgetBinds'
 
 const APP = readFileSync(
@@ -200,5 +201,20 @@ describe('siblingBinds on a new main bind', () => {
         known
       )
     ).not.toHaveProperty('voltage_bind')
+  })
+})
+
+describe('fillDisplay', () => {
+  const d = { unit: 'kn', scale: 1.94384, offset: 0, decimals: 1 }
+  it('fills a missing display block', () => {
+    expect(fillDisplay(undefined, d)).toEqual(d)
+  })
+  it('keeps the fields the user set', () => {
+    expect(fillDisplay({ unit: 'm/s', decimals: 2 }, d)).toEqual({
+      unit: 'm/s',
+      scale: 1.94384,
+      offset: 0,
+      decimals: 2
+    })
   })
 })
