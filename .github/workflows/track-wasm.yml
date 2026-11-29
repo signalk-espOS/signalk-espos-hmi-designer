@@ -1,0 +1,165 @@
+# Follows the releases of the browser renderer, signalk-espOS/espos-p4-cockpit-wasm.
+# scripts/copy-wasm.sh pins the bundle by commit, so a release here ships the
+# renderer it was tested with. When the renderer cuts vX.Y.Z, this opens a
+# pull request that moves that pin to the release's commit, and stops there:
+# the pull request's CI fetches the new bundle, and a person merges it, which
+# makes release-please propose the next release here.
+#
+# The wasm repository's release asks for this run with a wasm-released
+# dispatch; the daily schedule catches a lost one. A pin already at or past
+# the release (moved by hand to a newer commit) is left alone.
+#
+# The pull request is opened with the signalk-espos-bot App's token
+# (RELEASE_APP_CLIENT_ID and RELEASE_APP_PRIVATE_KEY, as in publish.yml),
+# because a pull request opened with the workflow token starts no workflows,
+# so its CI would never fetch the new bundle. Without them it falls back to
+# the workflow token, and someone closes and reopens the pull request to start
+# its checks.
+#
+# The branch is chore/track-wasm-<version> and belongs to this workflow: it is
+# overwritten when it is left over from a pull request that was closed, and
+# an older open pin pull request is closed when a newer release arrives.
+name: track wasm
+
+on:
+  repository_dispatch:
+    types: [wasm-released]
+  schedule:
+    - cron: "35 5 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Renderer release to move to, e.g. v1.5.1 (default: the latest)"
+        required: false
+        type: string
+
+permissions: {}
+
+# One at a time: two runs could both find no pull request and both open one.
+concurrency:
+  group: track-wasm
+  cancel-in-progress: false
+
+env:
+  WASM_REPO: signalk-espOS/espos-p4-cockpit-wasm
+  PIN_FILE: scripts/copy-wasm.sh
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      # A flag, because a step's `if` cannot read secrets.
+      APP_CONFIGURED: >-
+        ${{ vars.RELEASE_APP_CLIENT_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tag reaches the shell as an environment variable and is checked
+      # before it is used anywhere.
+      - name: Work out the target
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.client_payload.tag }}
+        run: |
+          tag="${TAG:-$(gh api "repos/$WASM_REPO/releases/latest" --jq .tag_name)}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::not a release tag: $tag"
+            exit 1
+          fi
+          sha=$(gh api "repos/$WASM_REPO/commits/$tag" --jq .sha)
+          current=$(sed -nE 's/^JLP_WASM_REF="\$\{JLP_WASM_REF:-([0-9a-f]{40})\}"$/\1/p' "$PIN_FILE")
+          if [ -z "$current" ]; then
+            echo "::error::no JLP_WASM_REF pin found in $PIN_FILE"
+            exit 1
+          fi
+          status=identical
+          [ "$current" = "$sha" ] || status=$(gh api "repos/$WASM_REPO/compare/$sha...$current" --jq .status)
+          case "$status" in
+            identical|ahead)
+              echo "The pin ($current) is at or past $tag; nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "bump=false" >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+          esac
+          branch="chore/track-wasm-${tag#v}"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" ]; then
+            echo "A pull request for $tag is already open." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "bump=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "bump=true"
+            echo "tag=$tag"
+            echo "sha=$sha"
+            echo "current=$current"
+            echo "branch=$branch"
+          } >> "$GITHUB_OUTPUT"
+
+      # A release whose bundle is missing would turn the pull request red for
+      # a reason that is not this repository's.
+      - name: Check the bundle is there
+        if: steps.target.outputs.bump == 'true'
+        env:
+          SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          for f in jlp_wasm.js jlp_wasm.wasm; do
+            curl -fsSI --connect-timeout 10 --max-time 60 \
+              "https://raw.githubusercontent.com/$WASM_REPO/$SHA/public/$f" > /dev/null
+          done
+
+      - name: Get the App token
+        id: app-token
+        if: steps.target.outputs.bump == 'true' && env.APP_CONFIGURED == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open the pull request
+        if: steps.target.outputs.bump == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+          SHA: ${{ steps.target.outputs.sha }}
+          CURRENT: ${{ steps.target.outputs.current }}
+          BRANCH: ${{ steps.target.outputs.branch }}
+          BASE: ${{ github.event.repository.default_branch }}
+          HAVE_APP: ${{ steps.app-token.outputs.token != '' }}
+        run: |
+          if [ "$HAVE_APP" != true ]; then
+            echo "::warning::no App token; the pull request is opened with the workflow token, so its checks will not start until it is closed and reopened"
+          fi
+          sed -i -E "s/^(JLP_WASM_REF=\"\\\$\{JLP_WASM_REF:-)[0-9a-f]{40}(\}\")$/\1$SHA\2/" "$PIN_FILE"
+          grep -q "$SHA" "$PIN_FILE"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git commit -am "build(deps): bump the renderer to wasm ${TAG#v}" \
+                     -m "Moves the copy-wasm.sh pin from $CURRENT to $SHA, the commit of $WASM_REPO $TAG."
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
+          {
+            echo "Moves the renderer pin in \`$PIN_FILE\` to [$TAG](https://github.com/$WASM_REPO/releases/tag/$TAG), commit \`$SHA\`."
+            echo
+            echo "What the new bundle brings: [release notes](https://github.com/$WASM_REPO/releases/tag/$TAG) and [all changes since the old pin](https://github.com/$WASM_REPO/compare/$CURRENT...$SHA)."
+            echo
+            echo "Opened by \`track-wasm.yml\` after the renderer's release. This pull request's CI fetches the bundle at the new pin."
+          } > body.md
+          url=$(gh pr create --base "$BASE" --head "$BRANCH" \
+            --title "build(deps): bump the renderer to wasm ${TAG#v}" --body-file body.md)
+          echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
+          # Two pin pull requests edit the same line; keep only the newest.
+          gh pr list --state open --json number,headRefName \
+            | jq -r --arg b "$BRANCH" '.[] | select((.headRefName | startswith("chore/track-wasm-")) and .headRefName != $b) | .number' \
+            | while read -r old; do
+                gh pr close "$old" --delete-branch --comment "Superseded by $url." \
+                  || echo "::warning::could not close the older pin pull request #$old"
+              done

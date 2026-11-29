@@ -13,8 +13,9 @@
 # JLP_WASM_REF defaults to a pinned commit of the wasm repo, not main: a
 # release then ships the bundle this designer was written against, and
 # taking a newer one is a commit here, which is what cuts the release that
-# delivers it. Bump it to the wasm repo's latest "build: rebuild WASM
-# bundle" commit after a rebuild.
+# delivers it. .github/workflows/track-wasm.yml opens that commit as a pull
+# request after each release of the wasm repo; keep the line below in its
+# shape, which that workflow edits.
 #
 # Only a release build (REQUIRE_WASM=1) fails if the bundle can't be
 # obtained at all; any other build goes on and the WASM preview just
