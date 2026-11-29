@@ -92,11 +92,12 @@ jobs:
           esac
           branch="chore/track-wasm-${tag#v}"
           # An open pin pull request for this release or a newer one wins: a
-          # dispatch that arrives late must not replace it.
-          newest=$(gh pr list --state open --limit 500 --json headRefName \
-            --jq '.[].headRefName | select(startswith("chore/track-wasm-")) | ltrimstr("chore/track-wasm-")' \
+          # dispatch that arrives late must not replace it. Only this
+          # repository's branches count; a fork can name its branch anything.
+          newest=$(gh pr list --state open --limit 500 --json headRefName,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | .headRefName | select(startswith("chore/track-wasm-")) | ltrimstr("chore/track-wasm-")' \
             | { cat; echo "${tag#v}"; } | sort -V | tail -n1)
-          if [ "$newest" != "${tag#v}" ] || [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" ]; then
+          if [ "$newest" != "${tag#v}" ] || [ -n "$(gh pr list --head "$branch" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')" ]; then
             echo "A pin pull request for $tag or a newer release (${newest}) is already open." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "bump=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -166,15 +167,15 @@ jobs:
           echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
 
       # Two pin pull requests edit the same line; keep only the newest open
-      # one. Also on a run that opened nothing, so an older one left over from
-      # an earlier run goes too.
+      # one. Also on a run that opened nothing or failed later, so an older
+      # one left over from an earlier run goes too.
       - name: Close superseded pin pull requests
-        if: steps.target.outcome == 'success'
+        if: ${{ !cancelled() && steps.target.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
         run: |
-          gh pr list --state open --limit 500 --json number,headRefName \
-            | jq -c '[.[] | select(.headRefName | startswith("chore/track-wasm-"))
+          gh pr list --state open --limit 500 --json number,headRefName,isCrossRepository \
+            | jq -c '[.[] | select(.isCrossRepository | not) | select(.headRefName | startswith("chore/track-wasm-"))
                       | {number, v: (.headRefName | ltrimstr("chore/track-wasm-"))}]' > pins.json
           [ "$(jq length pins.json)" -gt 1 ] || exit 0
           newest=$(jq -r '.[].v' pins.json | sort -V | tail -n1)
