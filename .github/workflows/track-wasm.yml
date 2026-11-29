@@ -93,7 +93,7 @@ jobs:
           branch="chore/track-wasm-${tag#v}"
           # An open pin pull request for this release or a newer one wins: a
           # dispatch that arrives late must not replace it.
-          newest=$(gh pr list --state open --json headRefName \
+          newest=$(gh pr list --state open --limit 500 --json headRefName \
             --jq '.[].headRefName | select(startswith("chore/track-wasm-")) | ltrimstr("chore/track-wasm-")' \
             | { cat; echo "${tag#v}"; } | sort -V | tail -n1)
           if [ "$newest" != "${tag#v}" ] || [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" ]; then
@@ -164,12 +164,23 @@ jobs:
           url=$(gh pr create --base "$BASE" --head "$BRANCH" \
             --title "build(deps): bump the renderer to wasm ${TAG#v}" --body-file body.md)
           echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
-          # Two pin pull requests edit the same line; keep only the newest. The
-          # target step left this run only when no newer one is open, so every
-          # other one is older.
-          gh pr list --state open --json number,headRefName \
-            | jq -r --arg b "$BRANCH" '.[] | select((.headRefName | startswith("chore/track-wasm-")) and .headRefName != $b) | .number' \
+
+      # Two pin pull requests edit the same line; keep only the newest open
+      # one. Also on a run that opened nothing, so an older one left over from
+      # an earlier run goes too.
+      - name: Close superseded pin pull requests
+        if: steps.target.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: |
+          gh pr list --state open --limit 500 --json number,headRefName \
+            | jq -c '[.[] | select(.headRefName | startswith("chore/track-wasm-"))
+                      | {number, v: (.headRefName | ltrimstr("chore/track-wasm-"))}]' > pins.json
+          [ "$(jq length pins.json)" -gt 1 ] || exit 0
+          newest=$(jq -r '.[].v' pins.json | sort -V | tail -n1)
+          keep=$(jq -r --arg v "$newest" '.[] | select(.v == $v) | .number' pins.json | head -n1)
+          jq -r --arg v "$newest" '.[] | select(.v != $v) | .number' pins.json \
             | while read -r old; do
-                gh pr close "$old" --delete-branch --comment "Superseded by $url." \
+                gh pr close "$old" --delete-branch --comment "Superseded by #$keep." \
                   || echo "::warning::could not close the older pin pull request #$old"
               done
