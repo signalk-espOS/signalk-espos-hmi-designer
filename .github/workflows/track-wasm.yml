@@ -56,8 +56,11 @@ jobs:
       APP_CONFIGURED: >-
         ${{ vars.RELEASE_APP_CLIENT_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
     steps:
+      # The default branch, which the pull request targets, whatever branch a
+      # manual run was started from.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       # The tag reaches the shell as an environment variable and is checked
@@ -88,8 +91,13 @@ jobs:
               exit 0 ;;
           esac
           branch="chore/track-wasm-${tag#v}"
-          if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" ]; then
-            echo "A pull request for $tag is already open." | tee -a "$GITHUB_STEP_SUMMARY"
+          # An open pin pull request for this release or a newer one wins: a
+          # dispatch that arrives late must not replace it.
+          newest=$(gh pr list --state open --json headRefName \
+            --jq '.[].headRefName | select(startswith("chore/track-wasm-")) | ltrimstr("chore/track-wasm-")' \
+            | { cat; echo "${tag#v}"; } | sort -V | tail -n1)
+          if [ "$newest" != "${tag#v}" ] || [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" ]; then
+            echo "A pin pull request for $tag or a newer release (${newest}) is already open." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "bump=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -156,7 +164,9 @@ jobs:
           url=$(gh pr create --base "$BASE" --head "$BRANCH" \
             --title "build(deps): bump the renderer to wasm ${TAG#v}" --body-file body.md)
           echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
-          # Two pin pull requests edit the same line; keep only the newest.
+          # Two pin pull requests edit the same line; keep only the newest. The
+          # target step left this run only when no newer one is open, so every
+          # other one is older.
           gh pr list --state open --json number,headRefName \
             | jq -r --arg b "$BRANCH" '.[] | select((.headRefName | startswith("chore/track-wasm-")) and .headRefName != $b) | .number' \
             | while read -r old; do
