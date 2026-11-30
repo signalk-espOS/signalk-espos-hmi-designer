@@ -19,6 +19,7 @@ import {
   PANEL_LOCAL_KINDS,
   SAIL_KINDS,
   siblingBinds,
+  tankHasCapacity,
   type SideBindField
 } from './widgetBinds'
 import { KIND_INFO } from './widgetIcons'
@@ -860,8 +861,10 @@ export function WidgetSheet(props: {
             )}
             {selected.type === 'tank' && (
               <p className="muted small">
-                Formats the volume from the capacity in m³: scale 1000 and unit
-                l for litres, scale 264.172 and unit gal for US gallons.
+                The tank shows its level in % by itself.{' '}
+                {tankHasCapacity(selected)
+                  ? 'The fields below format only the volume line from the capacity in m³: scale 1000 and unit l for litres, scale 264.172 and unit gal for US gallons.'
+                  : 'A volume line needs a capacity path or a fixed capacity (Data tab).'}
               </p>
             )}
             {(selected.type === 'label' ||
@@ -869,7 +872,7 @@ export function WidgetSheet(props: {
               selected.type === 'arc' ||
               selected.type === 'bar' ||
               selected.type === 'slider' ||
-              selected.type === 'tank' ||
+              (selected.type === 'tank' && tankHasCapacity(selected)) ||
               selected.type === 'trend') && (
               <>
                 <label>

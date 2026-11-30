@@ -10,7 +10,11 @@ import type {
   Widget
 } from '../webapp/src/schema'
 import { fillDisplay } from '../webapp/src/api'
-import { bindsOf, siblingBinds } from '../webapp/src/widgetBinds'
+import {
+  bindsOf,
+  siblingBinds,
+  tankHasCapacity
+} from '../webapp/src/widgetBinds'
 
 const APP = readFileSync(
   fileURLToPath(new URL('../webapp/src/App.tsx', import.meta.url)),
@@ -216,5 +220,28 @@ describe('fillDisplay', () => {
       offset: 0,
       decimals: 2
     })
+  })
+})
+
+describe('tankHasCapacity', () => {
+  it('is false without a capacity, so the volume fields stay hidden', () => {
+    expect(
+      tankHasCapacity({
+        ...tank,
+        capacity_bind: undefined,
+        capacity: undefined
+      })
+    ).toBe(false)
+    expect(
+      tankHasCapacity({ ...tank, capacity_bind: undefined, capacity: 0 })
+    ).toBe(false)
+  })
+  it('is true with a capacity path or a positive fixed capacity', () => {
+    expect(
+      tankHasCapacity({ ...tank, capacity_bind: 'tanks.fuel.0.capacity' })
+    ).toBe(true)
+    expect(
+      tankHasCapacity({ ...tank, capacity_bind: undefined, capacity: 200 })
+    ).toBe(true)
   })
 })
