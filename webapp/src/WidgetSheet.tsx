@@ -862,9 +862,11 @@ export function WidgetSheet(props: {
             {selected.type === 'tank' && (
               <p className="muted small">
                 The tank shows its level in % by itself.{' '}
-                {tankHasCapacity(selected)
-                  ? 'The fields below format only the volume line from the capacity in m³: scale 1000 and unit l for litres, scale 264.172 and unit gal for US gallons.'
-                  : 'A volume line needs a capacity path or a fixed capacity (Data tab).'}
+                {selected.capacity_bind
+                  ? 'The fields below format only the volume line from the capacity path in m³: scale 1000 and unit l for litres, scale 264.172 and unit gal for US gallons.'
+                  : tankHasCapacity(selected)
+                    ? 'The fields below format only the volume line. The fixed capacity is already in its unit, so only unit and decimals apply.'
+                    : 'A volume line needs a capacity path or a fixed capacity (Data tab).'}
               </p>
             )}
             {(selected.type === 'label' ||
