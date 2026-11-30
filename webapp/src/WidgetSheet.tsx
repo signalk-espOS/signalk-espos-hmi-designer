@@ -1228,13 +1228,14 @@ export function WidgetSheet(props: {
               <>
                 <label>
                   chart
+                  {/* Empty means the device default, auto: shown as the
+                      placeholder so typing replaces it. */}
                   <input
-                    value={selected.chart ?? 'auto'}
+                    value={selected.chart ?? ''}
+                    placeholder="auto"
                     onChange={(e) => {
                       const id = e.target.value.replace(/[^A-Za-z0-9._-]/g, '')
-                      updateWidget(selected.id, {
-                        chart: id === '' || id === 'auto' ? undefined : id
-                      })
+                      updateWidget(selected.id, { chart: id || undefined })
                     }}
                   />
                 </label>
