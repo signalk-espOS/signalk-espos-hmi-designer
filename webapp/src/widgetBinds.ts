@@ -1,4 +1,4 @@
-import type { Widget, WidgetKind } from './schema'
+import type { TankWidget, Widget, WidgetKind } from './schema'
 
 /** Every SK path a widget binds. Top-level for most kinds; the
  *  sub-bars inside a bargroup each contribute their own path, and the
@@ -176,4 +176,11 @@ export function fixedSourcesOf(w: Widget): FixedSource[] {
     default:
       return []
   }
+}
+
+/** Whether a tank draws a volume line, as the firmware decides: only with
+ *  a capacity path or a positive fixed capacity. Its display block formats
+ *  that line and nothing else; the percentage needs no setting. */
+export function tankHasCapacity(w: TankWidget): boolean {
+  return Boolean(w.capacity_bind) || (w.capacity ?? 0) > 0
 }
