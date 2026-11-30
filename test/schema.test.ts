@@ -252,7 +252,19 @@ describe('sailing widgets', () => {
       },
       { type: 'heel', id: 'h', x: 600, y: 0, w: 300, h: 220, warn_heel: 20 },
       { type: 'performance', id: 'p', x: 0, y: 300, w: 300, h: 300 },
-      { type: 'rudder', id: 'r', x: 300, y: 300, w: 300, h: 220, max: 35 }
+      { type: 'rudder', id: 'r', x: 300, y: 300, w: 300, h: 220, max: 35 },
+      {
+        type: 'chart',
+        id: 'map',
+        x: 600,
+        y: 300,
+        w: 480,
+        h: 360,
+        chart: 'auto',
+        zoom: 12,
+        ais: true,
+        ais_range: 3
+      }
     ]
     const layout: Layout = {
       schema: 1,

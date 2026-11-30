@@ -298,6 +298,9 @@ function defaultWidget(
       return { ...base, type: 'autopilot', w: 320, h: 260, label: 'Autopilot' }
     case 'heading_tape':
       return { ...base, type: 'heading_tape', w: 480, h: 110, label: '' }
+    // Big enough for a few tiles around the boat and the zoom buttons.
+    case 'chart':
+      return { ...base, type: 'chart', w: 480, h: 360, label: '' }
     // The four voice widgets are panel-local: no bind, no SignalK. Sized like
     // the switch tiles they resemble; the device supplies its own caption
     // (TALK / SPEAKER / MIC / VOLUME) when label is empty.
@@ -2030,7 +2033,8 @@ export function App(): React.JSX.Element {
         'performance',
         'rudder',
         'autopilot',
-        'heading_tape'
+        'heading_tape',
+        'chart'
       ]
     return Object.keys(hello.widgets).filter(
       (k): k is WidgetKind =>
@@ -2060,7 +2064,8 @@ export function App(): React.JSX.Element {
         k === 'performance' ||
         k === 'rudder' ||
         k === 'autopilot' ||
-        k === 'heading_tape'
+        k === 'heading_tape' ||
+        k === 'chart'
     )
   }, [hello])
 

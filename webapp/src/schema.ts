@@ -33,6 +33,7 @@ export type WidgetKind =
   | 'rudder'
   | 'autopilot'
   | 'heading_tape'
+  | 'chart'
 
 export interface DisplayConfig {
   unit?: string
@@ -455,6 +456,24 @@ export interface HeadingTapeWidget extends WidgetCommon {
   span?: number
 }
 
+/** A north-up chart around the own vessel with its AIS targets, drawn
+ *  from tiles of the signalk-espos-charts plugin. Reads
+ *  navigation.position, courseOverGroundTrue, speedOverGround and
+ *  headingTrue. */
+export interface ChartWidget extends WidgetCommon {
+  type: 'chart'
+  /** A chart id from the plugin's /charts, or "auto" (device default)
+   *  for every vector chart. Letters, digits, - _ and . only. */
+  chart?: string
+  /** Starting zoom level, 3 to 18 (device default 14). */
+  zoom?: number
+  /** Draw AIS targets (device default true). */
+  ais?: boolean
+  /** Nautical miles around the boat to fetch targets for, 0.5 to 50
+   *  (device default 6). */
+  ais_range?: number
+}
+
 export type Widget =
   | LabelWidget
   | ValueWidget
@@ -483,6 +502,7 @@ export type Widget =
   | RudderWidget
   | AutopilotWidget
   | HeadingTapeWidget
+  | ChartWidget
 
 export interface Screen {
   id: string
