@@ -56,6 +56,10 @@ Toggle with the **Preview / Mirror** switch in the toolbar (in the menu on a nar
 | `heel`          | Heel and trim from `navigation.attitude`, with the peak of the last minute and an orange band from `warn_heel`.                                                                                                                                     |
 | `performance`   | Speed through water against polar speed, with VMG.                                                                                                                                                                                                  |
 | `rudder`        | Rudder angle from `steering.rudderAngle`, port red, starboard green, scale to `max`.                                                                                                                                                                |
+| `autopilot`     | Remote for the default autopilot (Signal K v2 autopilot API): ±1/±10, standby at once, auto/wind/track after a confirming second tap (`modes`).                                                                                                     |
+| `heading_tape`  | Horizontal compass tape with COG, waypoint, autopilot and wind marks (`markers`), `span` degrees wide, magnetic or true (`heading_ref`).                                                                                                            |
+
+`value`, `arc` and `bar` take `history_s`: the panel records the reading and shows its trend when the tile is tapped.
 
 Common fields: `id`, `type`, `x`, `y`, `w`, `h`, `label`, `bind`, `display { unit, scale, offset, decimals, font_size }`, `bg_color`, `fg_color`.
 Per-kind extras live in [webapp/src/schema.ts](webapp/src/schema.ts).

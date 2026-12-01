@@ -95,7 +95,9 @@ export const SAIL_KINDS = new Set<WidgetKind>([
   'compass',
   'heel',
   'performance',
-  'rudder'
+  'rudder',
+  'autopilot',
+  'heading_tape'
 ])
 
 /** One path a sailing widget reads. `bind` is what the designer
@@ -111,10 +113,60 @@ export interface FixedSource {
 
 const plain = (p: string): FixedSource => ({ bind: p, key: p })
 
-/** The paths a sailing widget reads with its options, as the firmware's
- *  sail_widgets.cpp picks them. Empty for every other kind. */
+const AUTOPILOT_PATHS = [
+  'steering.autopilot.target',
+  'steering.autopilot.mode',
+  'steering.autopilot.engaged',
+  'steering.autopilot.state'
+]
+
+const headingPath = (mag: boolean): string =>
+  mag ? 'navigation.headingMagnetic' : 'navigation.headingTrue'
+
+/** The paths a sailing or helm widget reads with its options, as the
+ *  firmware's sail_widgets.cpp and helm_widgets.cpp pick them. Empty for
+ *  every other kind. */
 export function fixedSourcesOf(w: Widget): FixedSource[] {
   switch (w.type) {
+    case 'autopilot':
+      return [
+        plain('steering.autopilot.state'),
+        plain('steering.autopilot.mode'),
+        plain('steering.autopilot.target'),
+        plain('steering.autopilot.engaged'),
+        plain(headingPath(w.heading_ref !== 'true'))
+      ]
+    case 'heading_tape': {
+      const mag = w.heading_ref !== 'true'
+      const markers = w.markers ?? ['cog', 'waypoint', 'autopilot']
+      const out = [plain(headingPath(mag))]
+      if (markers.includes('cog'))
+        out.push(
+          plain(
+            mag
+              ? 'navigation.courseOverGroundMagnetic'
+              : 'navigation.courseOverGroundTrue'
+          )
+        )
+      if (markers.includes('waypoint'))
+        out.push(
+          plain(
+            mag
+              ? 'navigation.course.calcValues.bearingMagnetic'
+              : 'navigation.course.calcValues.bearingTrue'
+          )
+        )
+      if (markers.includes('wind'))
+        out.push(
+          plain(
+            mag
+              ? 'environment.wind.directionMagnetic'
+              : 'environment.wind.directionTrue'
+          )
+        )
+      if (markers.includes('autopilot')) out.push(...AUTOPILOT_PATHS.map(plain))
+      return out
+    }
     case 'wind': {
       const trueWind = w.true_wind ?? true
       const target = w.target_angle ?? false

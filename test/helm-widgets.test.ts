@@ -1,0 +1,72 @@
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import type { Widget } from '../webapp/src/schema'
+import { fixedSourcesOf, SAIL_KINDS } from '../webapp/src/widgetBinds'
+import { KIND_INFO } from '../webapp/src/widgetIcons'
+
+const APP = readFileSync(
+  fileURLToPath(new URL('../webapp/src/App.tsx', import.meta.url)),
+  'utf8'
+)
+
+const KINDS = ['autopilot', 'heading_tape'] as const
+
+const widget = (w: Partial<Widget> & { type: Widget['type'] }): Widget =>
+  ({ id: 'w', x: 0, y: 0, w: 320, h: 260, ...w }) as Widget
+
+const binds = (w: Widget): string[] => fixedSourcesOf(w).map((s) => s.bind)
+
+const AP = [
+  'steering.autopilot.target',
+  'steering.autopilot.mode',
+  'steering.autopilot.engaged',
+  'steering.autopilot.state'
+]
+
+describe('helm widget kinds', () => {
+  it.each(KINDS)('%s is in every palette list', (kind) => {
+    expect(SAIL_KINDS.has(kind)).toBe(true)
+    expect(KIND_INFO[kind].name).not.toBe('')
+    expect(APP).toContain(`case '${kind}':`)
+    const fallback = APP.slice(
+      APP.indexOf('const availableKinds'),
+      APP.indexOf('return Object.keys(hello.widgets)')
+    )
+    expect(fallback).toContain(`'${kind}'`)
+    const filter = APP.slice(APP.indexOf('return Object.keys(hello.widgets)'))
+    expect(filter).toContain(`k === '${kind}'`)
+  })
+})
+
+describe('fixedSourcesOf for the helm widgets', () => {
+  it('reads the autopilot and the magnetic heading', () => {
+    expect(binds(widget({ type: 'autopilot' }))).toEqual([
+      'steering.autopilot.state',
+      'steering.autopilot.mode',
+      'steering.autopilot.target',
+      'steering.autopilot.engaged',
+      'navigation.headingMagnetic'
+    ])
+    expect(binds(widget({ type: 'autopilot', heading_ref: 'true' }))).toContain(
+      'navigation.headingTrue'
+    )
+  })
+
+  it('reads heading, COG, waypoint and autopilot on the tape by default', () => {
+    expect(binds(widget({ type: 'heading_tape' }))).toEqual([
+      'navigation.headingMagnetic',
+      'navigation.courseOverGroundMagnetic',
+      'navigation.course.calcValues.bearingMagnetic',
+      ...AP
+    ])
+  })
+
+  it('follows the tape markers and reference', () => {
+    expect(
+      binds(
+        widget({ type: 'heading_tape', heading_ref: 'true', markers: ['wind'] })
+      )
+    ).toEqual(['navigation.headingTrue', 'environment.wind.directionTrue'])
+  })
+})

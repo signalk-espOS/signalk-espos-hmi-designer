@@ -194,7 +194,9 @@ function defaultWidget(
         bind: '',
         w: 180,
         h: 100,
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 }
+        display: { unit: '', scale: 1, offset: 0, decimals: 1 },
+        // Tapping a reading to see where it has been costs the panel little.
+        history_s: 3600
       }
     case 'toggle':
       return { ...base, type: 'toggle', bind: '' }
@@ -287,6 +289,10 @@ function defaultWidget(
       }
     case 'rudder':
       return { ...base, type: 'rudder', w: 300, h: 220, label: 'Rudder' }
+    case 'autopilot':
+      return { ...base, type: 'autopilot', w: 320, h: 260, label: 'Autopilot' }
+    case 'heading_tape':
+      return { ...base, type: 'heading_tape', w: 480, h: 110, label: '' }
     // The four voice widgets are panel-local: no bind, no SignalK. Sized like
     // the switch tiles they resemble; the device supplies its own caption
     // (TALK / SPEAKER / MIC / VOLUME) when label is empty.
@@ -2006,7 +2012,9 @@ export function App(): React.JSX.Element {
         'compass',
         'heel',
         'performance',
-        'rudder'
+        'rudder',
+        'autopilot',
+        'heading_tape'
       ]
     return Object.keys(hello.widgets).filter(
       (k): k is WidgetKind =>
@@ -2034,7 +2042,9 @@ export function App(): React.JSX.Element {
         k === 'compass' ||
         k === 'heel' ||
         k === 'performance' ||
-        k === 'rudder'
+        k === 'rudder' ||
+        k === 'autopilot' ||
+        k === 'heading_tape'
     )
   }, [hello])
 
