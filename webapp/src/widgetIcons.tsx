@@ -267,6 +267,16 @@ export const KIND_INFO: Record<WidgetKind, KindInfo> = {
       </>
     ),
     keywords: 'heading compass course tape cog bearing helm'
+  },
+  chart: {
+    name: 'Chart',
+    icon: svg(
+      <>
+        <path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2z" />
+        <path d="M9 4v14M15 6v14" />
+      </>
+    ),
+    keywords: 'chart map plotter ais targets navigation position'
   }
 }
 

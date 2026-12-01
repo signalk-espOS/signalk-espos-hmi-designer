@@ -89,7 +89,8 @@ export const PANEL_LOCAL_KINDS = new Set<WidgetKind>([
   'stream'
 ])
 
-/** Kinds that own a fixed family of SignalK paths instead of a `bind`. */
+/** Kinds that own a fixed family of SignalK paths instead of a `bind`:
+ *  the sailing instruments and the chart. */
 export const SAIL_KINDS = new Set<WidgetKind>([
   'wind',
   'compass',
@@ -97,7 +98,8 @@ export const SAIL_KINDS = new Set<WidgetKind>([
   'performance',
   'rudder',
   'autopilot',
-  'heading_tape'
+  'heading_tape',
+  'chart'
 ])
 
 /** One path a sailing widget reads. `bind` is what the designer
@@ -225,6 +227,17 @@ export function fixedSourcesOf(w: Widget): FixedSource[] {
       ]
     case 'rudder':
       return [plain('steering.rudderAngle')]
+    case 'chart':
+      return [
+        ...['latitude', 'longitude'].map((f) => ({
+          bind: `navigation.position.${f}`,
+          key: `navigation.position#${f}`,
+          units: 'deg'
+        })),
+        plain('navigation.courseOverGroundTrue'),
+        plain('navigation.speedOverGround'),
+        plain('navigation.headingTrue')
+      ]
     default:
       return []
   }

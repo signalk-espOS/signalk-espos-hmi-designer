@@ -1224,6 +1224,64 @@ export function WidgetSheet(props: {
                 />
               </label>
             )}
+            {selected.type === 'chart' && (
+              <>
+                <label>
+                  chart
+                  {/* Empty means the device default, auto: shown as the
+                      placeholder so typing replaces it. */}
+                  <input
+                    value={selected.chart ?? ''}
+                    placeholder="auto"
+                    onChange={(e) => {
+                      const id = e.target.value.replace(/[^A-Za-z0-9._-]/g, '')
+                      updateWidget(selected.id, { chart: id || undefined })
+                    }}
+                  />
+                </label>
+                <label>
+                  zoom
+                  <NumberField
+                    value={selected.zoom ?? 14}
+                    min={3}
+                    onChange={(n) => {
+                      const z = Math.min(Math.max(Math.round(n), 3), 18)
+                      updateWidget(selected.id, {
+                        zoom: z === 14 ? undefined : z
+                      })
+                    }}
+                  />
+                </label>
+                <label>
+                  AIS targets
+                  <input
+                    type="checkbox"
+                    checked={selected.ais ?? true}
+                    onChange={(e) =>
+                      updateWidget(selected.id, {
+                        ais: e.target.checked ? undefined : false
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  AIS range (nm)
+                  <NumberField
+                    value={selected.ais_range ?? 6}
+                    min={0.5}
+                    onChange={(n) => {
+                      const nm = Math.min(Math.max(n, 0.5), 50)
+                      updateWidget(selected.id, {
+                        ais_range: nm === 6 ? undefined : nm
+                      })
+                    }}
+                  />
+                </label>
+                <p className="muted small">
+                  Tiles and targets come from the signalk-espos-charts plugin.
+                </p>
+              </>
+            )}
             {(selected.type === 'wind' || selected.type === 'performance') && (
               <>
                 <label>
@@ -1398,6 +1456,7 @@ export function WidgetSheet(props: {
               selected.type !== 'compass' &&
               selected.type !== 'heel' &&
               selected.type !== 'rudder' &&
+              selected.type !== 'chart' &&
               selected.type !== 'performance' && (
                 <p className="muted small">
                   Nothing else to set for this widget here.

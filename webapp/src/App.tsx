@@ -298,6 +298,9 @@ function defaultWidget(
       return { ...base, type: 'autopilot', w: 320, h: 260, label: 'Autopilot' }
     case 'heading_tape':
       return { ...base, type: 'heading_tape', w: 480, h: 110, label: '' }
+    // Big enough for a few tiles around the boat and the zoom buttons.
+    case 'chart':
+      return { ...base, type: 'chart', w: 480, h: 360, label: '' }
     // The four voice widgets are panel-local: no bind, no SignalK. Sized like
     // the switch tiles they resemble; the device supplies its own caption
     // (TALK / SPEAKER / MIC / VOLUME) when label is empty.
@@ -1981,6 +1984,24 @@ export function App(): React.JSX.Element {
       connectedUrl === deviceUrl
         ? hello
         : await fetchHello(deviceUrl).catch(() => null)
+    // A widget placed before any panel was connected may be of a kind
+    // this panel lacks (a chart on a panel without a chart source), and
+    // the panel rejects the whole layout for it: say which ones first.
+    const kinds = targetHello?.widgets
+    const unsupported = kinds
+      ? layoutDoc.screens.flatMap((s) =>
+          s.widgets
+            .filter((w) => !(w.type in kinds))
+            .map((w) => `${w.id} (${w.type})`)
+        )
+      : []
+    if (unsupported.length > 0) {
+      setPushErr(
+        'This panel does not offer these widget kinds; remove them or ' +
+          `push to a panel that does: ${unsupported.join(', ')}`
+      )
+      return
+    }
     const payload = layoutWithoutUnadvertisedHistory(withVoice, targetHello)
     try {
       const r = await pushLayout(deviceUrl, payload)
@@ -2030,7 +2051,8 @@ export function App(): React.JSX.Element {
         'performance',
         'rudder',
         'autopilot',
-        'heading_tape'
+        'heading_tape',
+        'chart'
       ]
     return Object.keys(hello.widgets).filter(
       (k): k is WidgetKind =>
@@ -2060,7 +2082,8 @@ export function App(): React.JSX.Element {
         k === 'performance' ||
         k === 'rudder' ||
         k === 'autopilot' ||
-        k === 'heading_tape'
+        k === 'heading_tape' ||
+        k === 'chart'
     )
   }, [hello])
 

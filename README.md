@@ -58,6 +58,7 @@ Toggle with the **Preview / Mirror** switch in the toolbar (in the menu on a nar
 | `rudder`        | Rudder angle from `steering.rudderAngle`, port red, starboard green, scale to `max`.                                                                                                                                                                |
 | `autopilot`     | Remote for the default autopilot (Signal K v2 autopilot API): ±1/±10, standby at once, auto/wind/track after a confirming second tap (`modes`).                                                                                                     |
 | `heading_tape`  | Horizontal compass tape with COG, waypoint, autopilot and wind marks (`markers`), `span` degrees wide, magnetic or true (`heading_ref`).                                                                                                            |
+| `chart`         | North-up chart around the own vessel with its course vector and AIS targets, from the signalk-espos-charts plugin (`chart`, `zoom`, `ais`, `ais_range`).                                                                                            |
 
 `value`, `arc` and `bar` take `history_s`: the panel records the reading and shows its trend when the tile is tapped.
 

@@ -9,7 +9,14 @@ const APP = readFileSync(
   'utf8'
 )
 
-const KINDS = ['wind', 'compass', 'heel', 'performance', 'rudder'] as const
+const KINDS = [
+  'wind',
+  'compass',
+  'heel',
+  'performance',
+  'rudder',
+  'chart'
+] as const
 
 const widget = (w: Partial<Widget> & { type: Widget['type'] }): Widget =>
   ({ id: 'w', x: 0, y: 0, w: 300, h: 300, ...w }) as Widget
@@ -88,5 +95,17 @@ describe('fixedSourcesOf', () => {
       'performance.velocityMadeGood'
     ])
     expect(binds(widget({ type: 'rudder' }))).toEqual(['steering.rudderAngle'])
+  })
+
+  it('reads the own vessel for the chart, position by field', () => {
+    const sources = fixedSourcesOf(widget({ type: 'chart' }))
+    expect(sources.map((s) => s.bind)).toEqual([
+      'navigation.position.latitude',
+      'navigation.position.longitude',
+      'navigation.courseOverGroundTrue',
+      'navigation.speedOverGround',
+      'navigation.headingTrue'
+    ])
+    expect(sources[0]?.key).toBe('navigation.position#latitude')
   })
 })
