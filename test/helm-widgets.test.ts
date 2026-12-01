@@ -75,7 +75,7 @@ describe('fixedSourcesOf for the helm widgets', () => {
   })
 })
 
-describe('history on new value tiles', () => {
+describe('history on value, arc and bar tiles', () => {
   const tile = widget({ type: 'value', bind: 'a.b', history_s: 3600 })
   const hello = (fields: string[]): HelloResponse =>
     ({ widgets: { value: { fields } } }) as unknown as HelloResponse
@@ -90,6 +90,20 @@ describe('history on new value tiles', () => {
   it('drops history_s for a panel that does not list it', () => {
     const out = withoutUnadvertisedHistory(tile, hello(['bind']))
     expect('history_s' in out).toBe(false)
+  })
+
+  it('checks the fields each kind advertises', () => {
+    const arc = widget({ type: 'arc', bind: 'a.b', history_s: 600 })
+    const bar = widget({ type: 'bar', bind: 'a.b', history_s: 600 })
+    const panel = {
+      widgets: {
+        value: { fields: ['history_s'] },
+        arc: { fields: ['bind', 'history_s'] },
+        bar: { fields: ['bind'] }
+      }
+    } as unknown as HelloResponse
+    expect(withoutUnadvertisedHistory(arc, panel)).toBe(arc)
+    expect('history_s' in withoutUnadvertisedHistory(bar, panel)).toBe(false)
   })
 
   it('drops history_s from a pushed layout the panel cannot take', () => {

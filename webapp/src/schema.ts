@@ -889,14 +889,15 @@ export function isHelloResponse(v: unknown): v is HelloResponse {
   return true
 }
 
-/** A new value tile records its reading only on a panel that lists
- *  `history_s`: a panel refuses fields it does not advertise. */
+/** A tile records its reading only on a panel that lists `history_s`
+ *  for that kind: a panel refuses fields it does not advertise. */
 export function withoutUnadvertisedHistory(
   w: Widget,
   hello: HelloResponse | null | undefined
 ): Widget {
-  if (w.type !== 'value' || w.history_s === undefined || !hello) return w
-  if (hello.widgets.value?.fields.includes('history_s')) return w
+  if (w.type !== 'value' && w.type !== 'arc' && w.type !== 'bar') return w
+  if (w.history_s === undefined || !hello) return w
+  if (hello.widgets[w.type]?.fields.includes('history_s')) return w
   const { history_s: _dropped, ...rest } = w
   return rest
 }
