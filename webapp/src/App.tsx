@@ -109,6 +109,7 @@ import type {
   HelloResponse,
   NotificationSound
 } from './schema'
+import { withoutUnadvertisedHistory } from './schema'
 import './app.css'
 
 declare const __PLUGIN_VERSION__: string
@@ -1122,13 +1123,14 @@ export function App(): React.JSX.Element {
     setScreen((prev) => {
       // A new stream fills the page: below the status bar, and above
       // the tab strip when one takes room on the page.
-      const w = defaultWidget(
+      const made = defaultWidget(
         kind,
         prev.widgets,
         displayW,
         displayH,
         (statusOverlay ? STATUS_OVERLAY_HEIGHT : 0) + tabStripSpace
       )
+      const w = withoutUnadvertisedHistory(made, hello)
       setSelectedId(w.id)
       return { ...prev, widgets: [...prev.widgets, w] }
     })

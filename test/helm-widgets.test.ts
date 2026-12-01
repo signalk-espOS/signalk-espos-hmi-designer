@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import type { Widget } from '../webapp/src/schema'
+import type { HelloResponse, Widget } from '../webapp/src/schema'
+import { withoutUnadvertisedHistory } from '../webapp/src/schema'
 import { fixedSourcesOf, SAIL_KINDS } from '../webapp/src/widgetBinds'
 import { KIND_INFO } from '../webapp/src/widgetIcons'
 
@@ -68,5 +69,23 @@ describe('fixedSourcesOf for the helm widgets', () => {
         widget({ type: 'heading_tape', heading_ref: 'true', markers: ['wind'] })
       )
     ).toEqual(['navigation.headingTrue', 'environment.wind.directionTrue'])
+  })
+})
+
+describe('history on new value tiles', () => {
+  const tile = widget({ type: 'value', bind: 'a.b', history_s: 3600 })
+  const hello = (fields: string[]): HelloResponse =>
+    ({ widgets: { value: { fields } } }) as unknown as HelloResponse
+
+  it('keeps history_s for a panel that lists it, or none known', () => {
+    expect(withoutUnadvertisedHistory(tile, null)).toBe(tile)
+    expect(withoutUnadvertisedHistory(tile, hello(['bind', 'history_s']))).toBe(
+      tile
+    )
+  })
+
+  it('drops history_s for a panel that does not list it', () => {
+    const out = withoutUnadvertisedHistory(tile, hello(['bind']))
+    expect('history_s' in out).toBe(false)
   })
 })
