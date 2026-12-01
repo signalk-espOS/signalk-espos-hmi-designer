@@ -12,6 +12,8 @@ const TARGETS_MS = 2000
 // them once they are this old, so a dead plugin does not leave ships
 // frozen on the chart.
 const TARGETS_STALE_MS = 10000
+// A request that has not answered by then is given up, so polling goes on.
+const TARGETS_TIMEOUT_MS = 5000
 
 /** The renderer's side of the chart feed; older bundles lack it. */
 export interface ChartModule {
@@ -115,12 +117,22 @@ export function createChartFeed(
   }
 
   const poll = async (): Promise<void> => {
+    // Checked on every tick, so a request that hangs cannot keep old
+    // targets on the chart.
+    if (range > 0 && lastOk !== 0 && now() - lastOk > TARGETS_STALE_MS) {
+      sendTargets('')
+      lastOk = 0
+    }
     if (polling || range <= 0) return
     polling = true
     try {
       const res = await fetchFn(
         `${PLUGIN}/targets?range=${Math.round(range)}`,
-        { credentials: 'same-origin', cache: 'no-store' }
+        {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(TARGETS_TIMEOUT_MS)
+        }
       )
       if (res.ok) {
         const text = await res.text()
@@ -130,13 +142,9 @@ export function createChartFeed(
         }
       }
     } catch {
-      // Unreachable for now; the stale check below drops old targets.
+      // Unreachable or timed out; the next ticks ask again.
     } finally {
       polling = false
-    }
-    if (range > 0 && lastOk !== 0 && now() - lastOk > TARGETS_STALE_MS) {
-      sendTargets('')
-      lastOk = 0
     }
   }
 

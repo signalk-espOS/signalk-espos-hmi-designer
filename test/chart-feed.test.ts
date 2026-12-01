@@ -174,4 +174,19 @@ describe('AIS targets', () => {
     expect(calls.at(-1)).toEqual({ fn: 'targets', args: [''] })
     feed.stop()
   })
+  it('drops targets while a request hangs', async () => {
+    const { mod, calls } = fakeModule()
+    let n = 0
+    const feed = createChartFeed(
+      () => mod,
+      () =>
+        n++ === 0
+          ? Promise.resolve(respond(200, '{"targets":[]}'))
+          : new Promise<Response>(() => {})
+    )
+    feed.jlpTargets(1000)
+    await vi.advanceTimersByTimeAsync(12000)
+    expect(calls.at(-1)).toEqual({ fn: 'targets', args: [''] })
+    feed.stop()
+  })
 })
