@@ -46,6 +46,7 @@
     },
     "recommends": [
       "signalk-espos-manager",
+      "signalk-espos-charts",
       "signalk-n2k-switching"
     ]
   },

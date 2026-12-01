@@ -19,7 +19,7 @@ Install as a SignalK plugin; open the **espOS HMI Designer** webapp from the SK 
 
 The canvas always shows the device's render result, never an approximation. Two modes:
 
-- **WASM (default)** — the firmware's `widget_factory.cpp` compiled to WebAssembly via [espos-p4-cockpit-wasm](https://github.com/signalk-espOS/espos-p4-cockpit-wasm). Renders pixel-identically to what the device draws, offline, no panel needed. Live SK values flow into the WASM canvas so widget fills / values / zone colors update as you design.
+- **WASM (default)** — the firmware's `widget_factory.cpp` compiled to WebAssembly via [espos-p4-cockpit-wasm](https://github.com/signalk-espOS/espos-p4-cockpit-wasm). Renders pixel-identically to what the device draws, offline, no panel needed. Live SK values flow into the WASM canvas so widget fills / values / zone colors update as you design. A `chart` draws the charts and AIS targets from signalk-espos-charts on the same server.
 - **Mirror** — when a device is connected, polls `/screenshot?fmt=jpeg` and renders the actual panel framebuffer. True WYSIWYG including any state the WASM can't simulate (notifications overlay, runtime artifacts).
 
 Toggle with the **Preview / Mirror** switch in the toolbar (in the menu on a narrow screen).
@@ -142,7 +142,6 @@ The plugin compiles to `plugin/`; the webapp to `public/`. Both are gitignored. 
 
 v0.2 — daily-usable for layout iteration against the reference firmware. Open items:
 
-- Map / chart widget.
 - AIS radar / polar plot widget.
 - `notifications` widget v2 — arbitrary array paths with filter + projection mini-language (today it's bound to the firmware's notifications registry).
 
