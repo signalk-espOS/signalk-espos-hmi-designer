@@ -109,7 +109,10 @@ import type {
   HelloResponse,
   NotificationSound
 } from './schema'
-import { withoutUnadvertisedHistory } from './schema'
+import {
+  layoutWithoutUnadvertisedHistory,
+  withoutUnadvertisedHistory
+} from './schema'
 import './app.css'
 
 declare const __PLUGIN_VERSION__: string
@@ -1965,9 +1968,16 @@ export function App(): React.JSX.Element {
       )
       return
     }
-    const payload: Layout = hello?.voice_config
+    const withVoice: Layout = hello?.voice_config
       ? layoutDoc
       : { ...layoutDoc, voice: undefined }
+    // A tile placed before any panel was connected keeps its history,
+    // and a panel without history rejects the field: leave it out of
+    // that panel's copy, as voice is.
+    const payload = layoutWithoutUnadvertisedHistory(
+      withVoice,
+      connectedUrl === deviceUrl ? hello : null
+    )
     try {
       const r = await pushLayout(deviceUrl, payload)
       setPushResult(r)

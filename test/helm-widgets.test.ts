@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import type { HelloResponse, Widget } from '../webapp/src/schema'
-import { withoutUnadvertisedHistory } from '../webapp/src/schema'
+import type { HelloResponse, Layout, Widget } from '../webapp/src/schema'
+import {
+  layoutWithoutUnadvertisedHistory,
+  withoutUnadvertisedHistory
+} from '../webapp/src/schema'
 import { fixedSourcesOf, SAIL_KINDS } from '../webapp/src/widgetBinds'
 import { KIND_INFO } from '../webapp/src/widgetIcons'
 
@@ -87,5 +90,19 @@ describe('history on new value tiles', () => {
   it('drops history_s for a panel that does not list it', () => {
     const out = withoutUnadvertisedHistory(tile, hello(['bind']))
     expect('history_s' in out).toBe(false)
+  })
+
+  it('drops history_s from a pushed layout the panel cannot take', () => {
+    const layout: Layout = {
+      schema: 1,
+      name: 'helm',
+      screens: [{ id: 's1', title: 'Helm', widgets: [tile] }]
+    }
+    const out = layoutWithoutUnadvertisedHistory(layout, hello(['bind']))
+    expect('history_s' in (out.screens[0]?.widgets[0] ?? {})).toBe(false)
+    expect(layout.screens[0]?.widgets[0]).toBe(tile)
+    expect(
+      layoutWithoutUnadvertisedHistory(layout, null).screens[0]?.widgets[0]
+    ).toBe(tile)
   })
 })

@@ -900,3 +900,17 @@ export function withoutUnadvertisedHistory(
   const { history_s: _dropped, ...rest } = w
   return rest
 }
+
+/** The layout as a panel that may not take `history_s` should get it. */
+export function layoutWithoutUnadvertisedHistory(
+  layout: Layout,
+  hello: HelloResponse | null | undefined
+): Layout {
+  return {
+    ...layout,
+    screens: layout.screens.map((s) => ({
+      ...s,
+      widgets: s.widgets.map((w) => withoutUnadvertisedHistory(w, hello))
+    }))
+  }
+}
