@@ -31,6 +31,8 @@ export type WidgetKind =
   | 'heel'
   | 'performance'
   | 'rudder'
+  | 'autopilot'
+  | 'heading_tape'
 
 export interface DisplayConfig {
   unit?: string
@@ -82,7 +84,13 @@ export interface LabelWidget extends WidgetCommon {
  *  matches the current value. Use this whenever the operator needs
  *  to read a number at a glance (SOC %, instantaneous current,
  *  speed over ground, etc). */
-export interface ValueWidget extends WidgetCommon {
+/** Seconds of the reading the panel records, shown as a trend in a
+ *  window when the tile is tapped (60 to 86400). Omitted: no record. */
+export interface HistoryOnTap {
+  history_s?: number
+}
+
+export interface ValueWidget extends WidgetCommon, HistoryOnTap {
   type: 'value'
   bind: string
   display?: DisplayConfig
@@ -106,7 +114,7 @@ export interface ArcBand {
   color: string
 }
 
-export interface ArcWidget extends WidgetCommon {
+export interface ArcWidget extends WidgetCommon, HistoryOnTap {
   type: 'arc'
   bind: string
   min: number
@@ -121,7 +129,7 @@ export interface ArcWidget extends WidgetCommon {
   bands?: ArcBand[]
 }
 
-export interface BarWidget extends WidgetCommon {
+export interface BarWidget extends WidgetCommon, HistoryOnTap {
   type: 'bar'
   bind: string
   min: number
@@ -420,6 +428,33 @@ export interface RudderWidget extends WidgetCommon {
   max?: number
 }
 
+export type AutopilotMode = 'auto' | 'wind' | 'track'
+
+/** Remote for the default autopilot through the Signal K v2 autopilot
+ *  API: ±1/±10, standby, and auto, wind and track behind a confirming
+ *  second tap. No `bind`: it reads steering.autopilot.state, mode,
+ *  target and engaged and the heading of `heading_ref`. */
+export interface AutopilotWidget extends WidgetCommon {
+  type: 'autopilot'
+  /** Mode buttons beside standby (device default: all three). */
+  modes?: AutopilotMode[]
+  heading_ref?: 'magnetic' | 'true'
+}
+
+export type TapeMarker = 'cog' | 'waypoint' | 'autopilot' | 'wind'
+
+/** Horizontal compass tape under a fixed lubber line. No `bind`: the
+ *  heading and marker paths follow `heading_ref`; the autopilot marker
+ *  reads steering.autopilot.*. */
+export interface HeadingTapeWidget extends WidgetCommon {
+  type: 'heading_tape'
+  heading_ref?: 'magnetic' | 'true'
+  /** Device default: cog, waypoint and autopilot. */
+  markers?: TapeMarker[]
+  /** Degrees across the tape, 20 to 180 (device default 90). */
+  span?: number
+}
+
 export type Widget =
   | LabelWidget
   | ValueWidget
@@ -446,6 +481,8 @@ export type Widget =
   | HeelWidget
   | PerformanceWidget
   | RudderWidget
+  | AutopilotWidget
+  | HeadingTapeWidget
 
 export interface Screen {
   id: string
@@ -850,4 +887,31 @@ export function isHelloResponse(v: unknown): v is HelloResponse {
   if (typeof o.schema !== 'number') return false
   if (typeof o.widgets !== 'object' || o.widgets === null) return false
   return true
+}
+
+/** A tile records its reading only on a panel that lists `history_s`
+ *  for that kind: a panel refuses fields it does not advertise. */
+export function withoutUnadvertisedHistory(
+  w: Widget,
+  hello: HelloResponse | null | undefined
+): Widget {
+  if (w.type !== 'value' && w.type !== 'arc' && w.type !== 'bar') return w
+  if (w.history_s === undefined || !hello) return w
+  if (hello.widgets[w.type]?.fields.includes('history_s')) return w
+  const { history_s: _dropped, ...rest } = w
+  return rest
+}
+
+/** The layout as a panel that may not take `history_s` should get it. */
+export function layoutWithoutUnadvertisedHistory(
+  layout: Layout,
+  hello: HelloResponse | null | undefined
+): Layout {
+  return {
+    ...layout,
+    screens: layout.screens.map((s) => ({
+      ...s,
+      widgets: s.widgets.map((w) => withoutUnadvertisedHistory(w, hello))
+    }))
+  }
 }

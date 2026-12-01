@@ -87,6 +87,7 @@ import {
   connectPanel,
   fetchPathMeta,
   fetchBrightness,
+  fetchHello,
   fetchScreenshot,
   fetchSelfPathInfo,
   isNestedBind,
@@ -108,6 +109,10 @@ import type {
   WidgetKind,
   HelloResponse,
   NotificationSound
+} from './schema'
+import {
+  layoutWithoutUnadvertisedHistory,
+  withoutUnadvertisedHistory
 } from './schema'
 import './app.css'
 
@@ -194,7 +199,9 @@ function defaultWidget(
         bind: '',
         w: 180,
         h: 100,
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 }
+        display: { unit: '', scale: 1, offset: 0, decimals: 1 },
+        // Tapping a reading to see where it has been costs the panel little.
+        history_s: 3600
       }
     case 'toggle':
       return { ...base, type: 'toggle', bind: '' }
@@ -287,6 +294,10 @@ function defaultWidget(
       }
     case 'rudder':
       return { ...base, type: 'rudder', w: 300, h: 220, label: 'Rudder' }
+    case 'autopilot':
+      return { ...base, type: 'autopilot', w: 320, h: 260, label: 'Autopilot' }
+    case 'heading_tape':
+      return { ...base, type: 'heading_tape', w: 480, h: 110, label: '' }
     // The four voice widgets are panel-local: no bind, no SignalK. Sized like
     // the switch tiles they resemble; the device supplies its own caption
     // (TALK / SPEAKER / MIC / VOLUME) when label is empty.
@@ -1116,13 +1127,14 @@ export function App(): React.JSX.Element {
     setScreen((prev) => {
       // A new stream fills the page: below the status bar, and above
       // the tab strip when one takes room on the page.
-      const w = defaultWidget(
+      const made = defaultWidget(
         kind,
         prev.widgets,
         displayW,
         displayH,
         (statusOverlay ? STATUS_OVERLAY_HEIGHT : 0) + tabStripSpace
       )
+      const w = withoutUnadvertisedHistory(made, hello)
       setSelectedId(w.id)
       return { ...prev, widgets: [...prev.widgets, w] }
     })
@@ -1957,9 +1969,19 @@ export function App(): React.JSX.Element {
       )
       return
     }
-    const payload: Layout = hello?.voice_config
+    const withVoice: Layout = hello?.voice_config
       ? layoutDoc
       : { ...layoutDoc, voice: undefined }
+    // A tile placed before any panel was connected keeps its history,
+    // and a panel without history rejects the field: leave it out of
+    // that panel's copy, as voice is. The fields must come from the
+    // panel being pushed to, so ask it when it is not the connected one;
+    // a panel that does not answer would not take the push either.
+    const targetHello =
+      connectedUrl === deviceUrl
+        ? hello
+        : await fetchHello(deviceUrl).catch(() => null)
+    const payload = layoutWithoutUnadvertisedHistory(withVoice, targetHello)
     try {
       const r = await pushLayout(deviceUrl, payload)
       setPushResult(r)
@@ -2006,7 +2028,9 @@ export function App(): React.JSX.Element {
         'compass',
         'heel',
         'performance',
-        'rudder'
+        'rudder',
+        'autopilot',
+        'heading_tape'
       ]
     return Object.keys(hello.widgets).filter(
       (k): k is WidgetKind =>
@@ -2034,7 +2058,9 @@ export function App(): React.JSX.Element {
         k === 'compass' ||
         k === 'heel' ||
         k === 'performance' ||
-        k === 'rudder'
+        k === 'rudder' ||
+        k === 'autopilot' ||
+        k === 'heading_tape'
     )
   }, [hello])
 

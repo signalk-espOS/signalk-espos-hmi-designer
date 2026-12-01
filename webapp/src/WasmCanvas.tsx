@@ -37,6 +37,8 @@ interface JlpWasmModule extends ResizableWasm {
   _jlp_set_value_float: (pathPtr: number, v: number) => void
   _jlp_set_value_int: (pathPtr: number, v: number) => void
   _jlp_set_value_bool: (pathPtr: number, v: number) => void
+  /** Bundles from before the helm widgets lack it. */
+  _jlp_set_value_string?: (pathPtr: number, textPtr: number) => void
   _jlp_set_path_meta: (pathPtr: number, metaJsonPtr: number) => void
   _jlp_set_notifications: (snapshotJsonPtr: number) => void
   /** Missing from bundles built before the panel themes. */
@@ -228,11 +230,11 @@ const pushAllValues = (
         // kind doesn't match, so it's safe to call both).
         mod._jlp_set_value_float(pathPtr, v)
         mod._jlp_set_value_int(pathPtr, Math.round(v))
+      } else if (typeof v === 'string' && mod._jlp_set_value_string) {
+        // The autopilot's state and mode.
+        const set = mod._jlp_set_value_string
+        withCString(mod, v, (textPtr) => set(pathPtr, textPtr))
       }
-      // strings: not yet supported in the wasm bridge (the firmware
-      // has SubjectKind::String but none of the v0.2 widgets read
-      // it; a `show_description` label reads the description via
-      // pathDescriptions instead of a string subject).
     })
   }
 }

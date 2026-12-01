@@ -5,7 +5,9 @@ import { PathPicker } from './PathPicker'
 import type { PathInfo } from './pathSearch'
 import {
   TANK_FLUIDS,
+  type AutopilotMode,
   type CompassMarker,
+  type TapeMarker,
   type FontSizeOption,
   type LampActive,
   type TankFluid,
@@ -56,6 +58,35 @@ const COMPASS_MARKERS: ReadonlyArray<{ id: CompassMarker; label: string }> = [
   { id: 'waypoint', label: 'waypoint marker' },
   { id: 'wind', label: 'wind marker' }
 ]
+
+const TAPE_MARKERS: ReadonlyArray<{ id: TapeMarker; label: string }> = [
+  { id: 'cog', label: 'COG marker' },
+  { id: 'waypoint', label: 'waypoint marker' },
+  { id: 'autopilot', label: 'autopilot target' },
+  { id: 'wind', label: 'wind marker' }
+]
+const TAPE_DEFAULT: readonly TapeMarker[] = ['cog', 'waypoint', 'autopilot']
+
+const AUTOPILOT_MODES: ReadonlyArray<{ id: AutopilotMode; label: string }> = [
+  { id: 'auto', label: 'Auto button' },
+  { id: 'wind', label: 'Wind button' },
+  { id: 'track', label: 'Track button' }
+]
+
+/** Choices for history on tap, in seconds; 0 is off. */
+const HISTORY_CHOICES: ReadonlyArray<{ s: number; label: string }> = [
+  { s: 0, label: 'off' },
+  { s: 600, label: '10 minutes' },
+  { s: 3600, label: '1 hour' },
+  { s: 6 * 3600, label: '6 hours' },
+  { s: 24 * 3600, label: '24 hours' }
+]
+
+/** A history window the menu does not list, as the panel will clamp it. */
+function historyLabel(s: number): string {
+  const c = Math.min(Math.max(s, 60), 86400)
+  return c % 3600 === 0 ? `${c / 3600} hours` : `${Math.round(c / 60)} minutes`
+}
 
 /** A typed position or size as whole device pixels inside the panel. */
 function clampPx(n: number, min: number, max: number): number {
@@ -1016,6 +1047,151 @@ export function WidgetSheet(props: {
                     </label>
                   )
                 })}
+              </>
+            )}
+            {(selected.type === 'value' ||
+              selected.type === 'arc' ||
+              selected.type === 'bar') && (
+              <>
+                <label>
+                  history on tap
+                  <select
+                    value={String(selected.history_s ?? 0)}
+                    onChange={(e) => {
+                      const s = Number(e.target.value)
+                      updateWidget(selected.id, {
+                        history_s: s > 0 ? s : undefined
+                      })
+                    }}
+                  >
+                    {HISTORY_CHOICES.some(
+                      (c) => c.s === (selected.history_s ?? 0)
+                    ) ? null : (
+                      <option value={String(selected.history_s)}>
+                        {historyLabel(selected.history_s ?? 0)}
+                      </option>
+                    )}
+                    {HISTORY_CHOICES.map((c) => (
+                      <option key={c.s} value={String(c.s)}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="muted small">
+                  The panel records the reading and shows it as a trend when the
+                  tile is tapped. The record starts with the layout.
+                </p>
+              </>
+            )}
+            {selected.type === 'heading_tape' && (
+              <>
+                <label>
+                  heading
+                  <select
+                    value={selected.heading_ref ?? 'magnetic'}
+                    onChange={(e) =>
+                      updateWidget(selected.id, {
+                        heading_ref:
+                          e.target.value === 'true' ? 'true' : undefined
+                      })
+                    }
+                  >
+                    <option value="magnetic">magnetic</option>
+                    <option value="true">true</option>
+                  </select>
+                </label>
+                <label>
+                  span (°)
+                  <NumberField
+                    value={selected.span ?? 90}
+                    min={20}
+                    onChange={(n) => {
+                      const deg = Math.min(Math.max(Math.round(n), 20), 180)
+                      updateWidget(selected.id, {
+                        span: deg === 90 ? undefined : deg
+                      })
+                    }}
+                  />
+                </label>
+                {TAPE_MARKERS.map((m) => {
+                  const markers = selected.markers ?? TAPE_DEFAULT
+                  return (
+                    <label key={m.id}>
+                      {m.label}
+                      <input
+                        type="checkbox"
+                        checked={markers.includes(m.id)}
+                        onChange={(e) => {
+                          const next = TAPE_MARKERS.map((c) => c.id).filter(
+                            (id) =>
+                              id === m.id
+                                ? e.target.checked
+                                : markers.includes(id)
+                          )
+                          const isDefault =
+                            next.length === TAPE_DEFAULT.length &&
+                            TAPE_DEFAULT.every((d) => next.includes(d))
+                          updateWidget(selected.id, {
+                            markers: isDefault ? undefined : next
+                          })
+                        }}
+                      />
+                    </label>
+                  )
+                })}
+              </>
+            )}
+            {selected.type === 'autopilot' && (
+              <>
+                <label>
+                  heading
+                  <select
+                    value={selected.heading_ref ?? 'magnetic'}
+                    onChange={(e) =>
+                      updateWidget(selected.id, {
+                        heading_ref:
+                          e.target.value === 'true' ? 'true' : undefined
+                      })
+                    }
+                  >
+                    <option value="magnetic">magnetic</option>
+                    <option value="true">true</option>
+                  </select>
+                </label>
+                {AUTOPILOT_MODES.map((m) => {
+                  const modes =
+                    selected.modes ?? AUTOPILOT_MODES.map((c) => c.id)
+                  return (
+                    <label key={m.id}>
+                      {m.label}
+                      <input
+                        type="checkbox"
+                        checked={modes.includes(m.id)}
+                        onChange={(e) => {
+                          const next = AUTOPILOT_MODES.map((c) => c.id).filter(
+                            (id) =>
+                              id === m.id
+                                ? e.target.checked
+                                : modes.includes(id)
+                          )
+                          updateWidget(selected.id, {
+                            modes:
+                              next.length === AUTOPILOT_MODES.length
+                                ? undefined
+                                : next
+                          })
+                        }}
+                      />
+                    </label>
+                  )
+                })}
+                <p className="muted small">
+                  Drives the server&apos;s default autopilot through the Signal
+                  K autopilot API. Standby acts at once; Auto, Wind and Track
+                  need a second tap to confirm. The preview shows the buttons
+                  but sends nothing.
+                </p>
               </>
             )}
             {selected.type === 'heel' && (

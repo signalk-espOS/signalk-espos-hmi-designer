@@ -247,6 +247,26 @@ export const KIND_INFO: Record<WidgetKind, KindInfo> = {
       </>
     ),
     keywords: 'rudder angle steering helm'
+  },
+  autopilot: {
+    name: 'Autopilot',
+    icon: svg(
+      <>
+        <circle cx="12" cy="9" r="5" />
+        <path d="M12 4v2M7 9h2M15 9h2M5 20h4M15 20h4M12 14v6" />
+      </>
+    ),
+    keywords: 'autopilot pilot steering helm course standby wind track'
+  },
+  heading_tape: {
+    name: 'Heading tape',
+    icon: svg(
+      <>
+        <path d="M3 8h18v10H3z" />
+        <path d="M7 8v3M11 8v4M15 8v3M19 8v3M12 5l-2 3h4z" />
+      </>
+    ),
+    keywords: 'heading compass course tape cog bearing helm'
   }
 }
 
