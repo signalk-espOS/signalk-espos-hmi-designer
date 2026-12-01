@@ -1984,6 +1984,24 @@ export function App(): React.JSX.Element {
       connectedUrl === deviceUrl
         ? hello
         : await fetchHello(deviceUrl).catch(() => null)
+    // A widget placed before any panel was connected may be of a kind
+    // this panel lacks (a chart on a panel without a chart source), and
+    // the panel rejects the whole layout for it: say which ones first.
+    const kinds = targetHello?.widgets
+    const unsupported = kinds
+      ? layoutDoc.screens.flatMap((s) =>
+          s.widgets
+            .filter((w) => !(w.type in kinds))
+            .map((w) => `${w.id} (${w.type})`)
+        )
+      : []
+    if (unsupported.length > 0) {
+      setPushErr(
+        'This panel does not offer these widget kinds; remove them or ' +
+          `push to a panel that does: ${unsupported.join(', ')}`
+      )
+      return
+    }
     const payload = layoutWithoutUnadvertisedHistory(withVoice, targetHello)
     try {
       const r = await pushLayout(deviceUrl, payload)
