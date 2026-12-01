@@ -82,6 +82,12 @@ const HISTORY_CHOICES: ReadonlyArray<{ s: number; label: string }> = [
   { s: 24 * 3600, label: '24 hours' }
 ]
 
+/** A history window the menu does not list, as the panel will clamp it. */
+function historyLabel(s: number): string {
+  const c = Math.min(Math.max(s, 60), 86400)
+  return c % 3600 === 0 ? `${c / 3600} hours` : `${Math.round(c / 60)} minutes`
+}
+
 /** A typed position or size as whole device pixels inside the panel. */
 function clampPx(n: number, min: number, max: number): number {
   return Math.min(Math.max(Math.round(n), min), Math.max(min, max))
@@ -1062,7 +1068,7 @@ export function WidgetSheet(props: {
                       (c) => c.s === (selected.history_s ?? 0)
                     ) ? null : (
                       <option value={String(selected.history_s)}>
-                        {Math.round((selected.history_s ?? 0) / 60)} minutes
+                        {historyLabel(selected.history_s ?? 0)}
                       </option>
                     )}
                     {HISTORY_CHOICES.map((c) => (

@@ -264,6 +264,50 @@ describe('sailing widgets', () => {
   })
 })
 
+describe('helm widgets', () => {
+  it('round-trips the autopilot, the tape and a history tile', () => {
+    const widgets: Widget[] = [
+      {
+        type: 'autopilot',
+        id: 'ap',
+        x: 0,
+        y: 0,
+        w: 320,
+        h: 260,
+        label: 'Autopilot',
+        modes: ['auto', 'wind'],
+        heading_ref: 'true'
+      },
+      {
+        type: 'heading_tape',
+        id: 'tape',
+        x: 320,
+        y: 0,
+        w: 480,
+        h: 110,
+        markers: ['cog', 'autopilot'],
+        span: 60
+      },
+      {
+        type: 'value',
+        id: 'v',
+        x: 0,
+        y: 260,
+        w: 200,
+        h: 120,
+        bind: 'navigation.speedOverGround',
+        history_s: 3600
+      }
+    ]
+    const layout: Layout = {
+      schema: 1,
+      name: 'helm',
+      screens: [{ id: 'helm', title: 'Helm', widgets }]
+    }
+    expect(JSON.parse(JSON.stringify(layout))).toEqual(layout)
+  })
+})
+
 describe('button null press_value', () => {
   it('accepts null press_value (raise-anchor button)', () => {
     const w: ButtonWidget = {
