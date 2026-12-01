@@ -22,6 +22,7 @@ import {
 } from './schema'
 import type { MetaZone, NotificationRow } from './api'
 import type { SkValue } from './skStream'
+import { type ChartModule, createChartFeed } from './chartFeed'
 import {
   resizeWasmDisplay,
   type DisplaySize,
@@ -31,7 +32,7 @@ import {
 // Shape of the bound emscripten module we use. We only declare what
 // we actually touch — the rest stays opaque so unrelated emscripten
 // API changes don't ripple into TypeScript build errors here.
-interface JlpWasmModule extends ResizableWasm {
+interface JlpWasmModule extends ResizableWasm, ChartModule {
   _jlp_init: (w: number, h: number) => number
   _jlp_apply_layout: (jsonPtr: number) => number
   _jlp_set_value_float: (pathPtr: number, v: number) => void
@@ -99,8 +100,15 @@ const loadModule = async (
     const imported = (await import(/* @vite-ignore */ base)) as {
       default: (opts: unknown) => Promise<JlpWasmModule>
     }
+    // The chart widget asks for tiles only after jlp_init, by when the
+    // module is set.
+    let loaded: JlpWasmModule | null = null
+    const chart = createChartFeed(() => loaded)
     const mod = await imported.default({
       canvas,
+      jlpTile: (c: string, t: string, z: number, x: number, y: number) =>
+        chart.jlpTile(c, t, z, x, y),
+      jlpTargets: (rangeM: number) => chart.jlpTargets(rangeM),
       // Restrict SDL2's keyboard + mouse capture to the canvas
       // element. By default the emscripten SDL2 port installs key
       // listeners on the document, which swallows every key on the
@@ -117,6 +125,7 @@ const loadModule = async (
       print: (s: string) => console.warn('[jlp-wasm]', s),
       printErr: (s: string) => console.error('[jlp-wasm]', s)
     })
+    loaded = mod
     return mod
   })()
   return modulePromise
