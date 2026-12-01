@@ -87,6 +87,7 @@ import {
   connectPanel,
   fetchPathMeta,
   fetchBrightness,
+  fetchHello,
   fetchScreenshot,
   fetchSelfPathInfo,
   isNestedBind,
@@ -1973,11 +1974,14 @@ export function App(): React.JSX.Element {
       : { ...layoutDoc, voice: undefined }
     // A tile placed before any panel was connected keeps its history,
     // and a panel without history rejects the field: leave it out of
-    // that panel's copy, as voice is.
-    const payload = layoutWithoutUnadvertisedHistory(
-      withVoice,
-      connectedUrl === deviceUrl ? hello : null
-    )
+    // that panel's copy, as voice is. The fields must come from the
+    // panel being pushed to, so ask it when it is not the connected one;
+    // a panel that does not answer would not take the push either.
+    const targetHello =
+      connectedUrl === deviceUrl
+        ? hello
+        : await fetchHello(deviceUrl).catch(() => null)
+    const payload = layoutWithoutUnadvertisedHistory(withVoice, targetHello)
     try {
       const r = await pushLayout(deviceUrl, payload)
       setPushResult(r)
