@@ -4,8 +4,12 @@
 export interface PathInfo {
   path: string
   description?: string
+  displayName?: string
   units?: string
   value?: unknown
+  /** A plugin takes PUTs on it (`meta.supportsPut`), so a toggle,
+   *  button or slider can switch it. */
+  writable?: boolean
 }
 
 /** Walks GET /signalk/v1/api/vessels/self into one entry per leaf, sorted
@@ -24,7 +28,10 @@ export function collectPathInfo(tree: unknown): PathInfo[] {
         const m = meta as Record<string, unknown>
         if (typeof m.description === 'string' && m.description)
           info.description = m.description
+        if (typeof m.displayName === 'string' && m.displayName)
+          info.displayName = m.displayName
         if (typeof m.units === 'string' && m.units) info.units = m.units
+        if (m.supportsPut === true) info.writable = true
       }
       if ('value' in obj) info.value = obj.value
       out.push(info)
@@ -58,26 +65,40 @@ export function pathGroups(infos: readonly PathInfo[]): string[] {
     .map(([g]) => g)
 }
 
+/** The picker's filter for paths that take a PUT, beside the subject
+ *  areas; no Signal K path starts with a space. */
+export const WRITABLE_GROUP = ' writable'
+
 /** Entries matching every whitespace-separated word of `query` in their
- *  path or description, case-insensitive, optionally limited to one
- *  subject area. A path that starts with the query ranks first. */
+ *  path, name or description, case-insensitive, optionally limited to
+ *  one subject area or to writable paths. A path that starts with the
+ *  query ranks first; with `writableFirst`, writable paths rank before
+ *  the rest within that. */
 export function searchPaths(
   infos: readonly PathInfo[],
   query: string,
-  group?: string
+  group?: string,
+  writableFirst = false
 ): PathInfo[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   const q = query.trim().toLowerCase()
   const hits = infos.filter((i) => {
-    if (group && pathGroup(i.path) !== group) return false
+    if (group === WRITABLE_GROUP) {
+      if (!i.writable) return false
+    } else if (group && pathGroup(i.path) !== group) return false
     if (words.length === 0) return true
-    const hay = `${i.path} ${i.description ?? ''}`.toLowerCase()
+    const hay =
+      `${i.path} ${i.displayName ?? ''} ${i.description ?? ''}`.toLowerCase()
     return words.every((w) => hay.includes(w))
   })
-  if (!q) return hits
-  const starts = hits.filter((i) => i.path.toLowerCase().startsWith(q))
-  const rest = hits.filter((i) => !i.path.toLowerCase().startsWith(q))
-  return [...starts, ...rest]
+  const rank = (i: PathInfo): number =>
+    (q && i.path.toLowerCase().startsWith(q) ? 0 : 2) +
+    (writableFirst && i.writable ? 0 : 1)
+  // Array.prototype.sort is stable, so the path order stays within a rank.
+  return hits
+    .map((i) => ({ i, r: rank(i) }))
+    .sort((a, b) => a.r - b.r)
+    .map(({ i }) => i)
 }
 
 /** A short reading of a raw SignalK value for the picker: numbers keep

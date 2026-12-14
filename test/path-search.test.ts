@@ -3,7 +3,8 @@ import {
   collectPathInfo,
   formatPathValue,
   pathGroups,
-  searchPaths
+  searchPaths,
+  WRITABLE_GROUP
 } from '../webapp/src/pathSearch'
 
 const leaf = (value: unknown, meta?: Record<string, unknown>) => ({
@@ -84,5 +85,60 @@ describe('formatPathValue', () => {
     expect(formatPathValue({ a: 1 })).toBe('{…}')
     expect(formatPathValue(undefined)).toBe('')
     expect(formatPathValue(null)).toBe('–')
+  })
+})
+
+describe('writable paths', () => {
+  const infos = collectPathInfo({
+    automation: {
+      rules: {
+        abc: {
+          enabled: leaf(true, {
+            displayName: 'Water heater',
+            description: 'Heater on solar',
+            supportsPut: true
+          })
+        }
+      }
+    },
+    electrical: {
+      batteries: { house: { voltage: leaf(13.2, { units: 'V' }) } },
+      switches: { anchor: { state: leaf(0, { supportsPut: true }) } }
+    }
+  })
+
+  it('reads the name and supportsPut from the meta', () => {
+    expect(infos[0]).toMatchObject({
+      path: 'automation.rules.abc.enabled',
+      displayName: 'Water heater',
+      writable: true
+    })
+    expect(infos[1]?.writable).toBeUndefined()
+  })
+
+  it('matches the display name', () => {
+    expect(searchPaths(infos, 'heater').map((i) => i.path)).toEqual([
+      'automation.rules.abc.enabled'
+    ])
+  })
+
+  it('ranks writable paths first only when asked', () => {
+    const paths = (w: boolean): string[] =>
+      searchPaths(infos, 'electrical', undefined, w).map((i) => i.path)
+    expect(paths(false)).toEqual([
+      'electrical.batteries.house.voltage',
+      'electrical.switches.anchor.state'
+    ])
+    expect(paths(true)).toEqual([
+      'electrical.switches.anchor.state',
+      'electrical.batteries.house.voltage'
+    ])
+  })
+
+  it('filters to writable paths', () => {
+    expect(searchPaths(infos, '', WRITABLE_GROUP).map((i) => i.path)).toEqual([
+      'automation.rules.abc.enabled',
+      'electrical.switches.anchor.state'
+    ])
   })
 })

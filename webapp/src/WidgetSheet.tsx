@@ -210,6 +210,11 @@ export function WidgetSheet(props: {
                     infoByPath={infoByPath}
                     recent={recent}
                     liveValue={liveValue(bind)}
+                    writes={
+                      selected.type === 'toggle' ||
+                      selected.type === 'button' ||
+                      selected.type === 'slider'
+                    }
                     onChange={(p) => {
                       applyBind(selected.id, p)
                       const side = siblingBinds(selected, p, knownPathSet)

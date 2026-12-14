@@ -3,6 +3,7 @@ import {
   formatPathValue,
   pathGroups,
   searchPaths,
+  WRITABLE_GROUP,
   type PathInfo
 } from './pathSearch'
 import { UI_ICONS } from './uiIcons'
@@ -24,6 +25,8 @@ export function PathPicker(props: {
   liveValue?: string
   placeholder?: string
   label?: string
+  /** The widget PUTs to its bind: offer paths that take a PUT first. */
+  writes?: boolean
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -34,16 +37,21 @@ export function PathPicker(props: {
     () => (open ? pathGroups(props.infos) : []),
     [open, props.infos]
   )
+  const anyWritable = useMemo(
+    () => open && props.infos.some((i) => i.writable === true),
+    [open, props.infos]
+  )
+  const writes = props.writes === true
   const results = useMemo(() => {
     if (!open) return []
     if (group === 'recent') {
       const recent = props.recent.map(
         (p) => byPath.get(p) ?? ({ path: p } as PathInfo)
       )
-      return searchPaths(recent, query)
+      return searchPaths(recent, query, undefined, writes)
     }
-    return searchPaths(props.infos, query, group || undefined)
-  }, [open, props.infos, props.recent, byPath, query, group])
+    return searchPaths(props.infos, query, group || undefined, writes)
+  }, [open, props.infos, props.recent, byPath, query, group, writes])
   const info = byPath.get(props.value)
   const typed = query.trim()
 
@@ -70,8 +78,10 @@ export function PathPicker(props: {
           <span className="live">{props.liveValue}</span>
         )}
       </button>
-      {!open && info?.description && (
-        <div className="path-desc">{info.description}</div>
+      {!open && (info?.displayName || info?.description) && (
+        <div className="path-desc">
+          {[info.displayName, info.description].filter(Boolean).join(' · ')}
+        </div>
       )}
       {open && (
         <div className="path-search">
@@ -103,6 +113,18 @@ export function PathPicker(props: {
             >
               all
             </button>
+            {anyWritable && (
+              <button
+                type="button"
+                className={group === WRITABLE_GROUP ? 'on' : ''}
+                title="Paths that take a PUT: switches, rules, setpoints"
+                onClick={() =>
+                  setGroup(group === WRITABLE_GROUP ? '' : WRITABLE_GROUP)
+                }
+              >
+                switchable
+              </button>
+            )}
             {props.recent.length > 0 && (
               <button
                 type="button"
@@ -132,8 +154,13 @@ export function PathPicker(props: {
                   onClick={() => pick(r.path)}
                 >
                   <span className="path">{r.path}</span>
-                  {r.description && (
-                    <span className="desc">{r.description}</span>
+                  {(r.displayName || r.description || r.writable) && (
+                    <span className="desc">
+                      {r.writable && <span className="tag">switchable</span>}
+                      {[r.displayName, r.description]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
                   )}
                   <span className="val">
                     {formatPathValue(r.value, r.units)}
