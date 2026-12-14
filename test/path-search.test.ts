@@ -116,6 +116,23 @@ describe('writable paths', () => {
     expect(infos[1]?.writable).toBeUndefined()
   })
 
+  it('lists a path that takes a PUT before it has a value', () => {
+    const only = collectPathInfo({
+      electrical: {
+        switches: {
+          bow: { state: { meta: { supportsPut: true, displayName: 'Bow' } } }
+        }
+      }
+    })
+    expect(only).toEqual([
+      {
+        path: 'electrical.switches.bow.state',
+        displayName: 'Bow',
+        writable: true
+      }
+    ])
+  })
+
   it('matches the display name', () => {
     expect(searchPaths(infos, 'heater').map((i) => i.path)).toEqual([
       'automation.rules.abc.enabled'

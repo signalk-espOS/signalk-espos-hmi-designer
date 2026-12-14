@@ -1,6 +1,7 @@
 /** One SignalK path of this vessel, as the self tree showed it when the
- *  designer loaded it. Description and units come from the leaf's meta;
- *  the value is a snapshot, not live. */
+ *  designer loaded it. Description, display name, units and whether it
+ *  takes a PUT come from the leaf's meta; all of it, the value too, is a
+ *  snapshot, not live. */
 export interface PathInfo {
   path: string
   description?: string
@@ -20,18 +21,24 @@ export function collectPathInfo(tree: unknown): PathInfo[] {
   const walk = (prefix: string, node: unknown): void => {
     if (typeof node !== 'object' || node === null) return
     const obj = node as Record<string, unknown>
-    if (('value' in obj || 'values' in obj) && 'timestamp' in obj) {
+    const meta =
+      typeof obj.meta === 'object' && obj.meta !== null
+        ? (obj.meta as Record<string, unknown>)
+        : undefined
+    const isLeaf = ('value' in obj || 'values' in obj) && 'timestamp' in obj
+    // A PUT handler announces its path before anything publishes a
+    // value there, and a switch with no value yet is still switchable.
+    if (isLeaf || meta?.supportsPut === true) {
       if (!prefix) return
       const info: PathInfo = { path: prefix }
-      const meta = obj.meta
-      if (typeof meta === 'object' && meta !== null) {
-        const m = meta as Record<string, unknown>
-        if (typeof m.description === 'string' && m.description)
-          info.description = m.description
-        if (typeof m.displayName === 'string' && m.displayName)
-          info.displayName = m.displayName
-        if (typeof m.units === 'string' && m.units) info.units = m.units
-        if (m.supportsPut === true) info.writable = true
+      if (meta) {
+        if (typeof meta.description === 'string' && meta.description)
+          info.description = meta.description
+        if (typeof meta.displayName === 'string' && meta.displayName)
+          info.displayName = meta.displayName
+        if (typeof meta.units === 'string' && meta.units)
+          info.units = meta.units
+        if (meta.supportsPut === true) info.writable = true
       }
       if ('value' in obj) info.value = obj.value
       out.push(info)

@@ -19,6 +19,7 @@ import {
   bindsOf,
   fixedSourcesOf,
   PANEL_LOCAL_KINDS,
+  BIND_WRITING_KINDS,
   SAIL_KINDS,
   siblingBinds,
   tankHasCapacity,
@@ -210,11 +211,7 @@ export function WidgetSheet(props: {
                     infoByPath={infoByPath}
                     recent={recent}
                     liveValue={liveValue(bind)}
-                    writes={
-                      selected.type === 'toggle' ||
-                      selected.type === 'button' ||
-                      selected.type === 'slider'
-                    }
+                    writes={BIND_WRITING_KINDS.has(selected.type)}
                     onChange={(p) => {
                       applyBind(selected.id, p)
                       const side = siblingBinds(selected, p, knownPathSet)

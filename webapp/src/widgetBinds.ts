@@ -80,6 +80,14 @@ export function siblingBinds(
   return out
 }
 
+/** Kinds that PUT to their own bind when touched, so their path
+ *  picker offers paths that take a PUT first. */
+export const BIND_WRITING_KINDS = new Set<WidgetKind>([
+  'toggle',
+  'button',
+  'slider'
+])
+
 /** Kinds that drive the panel itself and never take a SignalK bind. */
 export const PANEL_LOCAL_KINDS = new Set<WidgetKind>([
   'voice',

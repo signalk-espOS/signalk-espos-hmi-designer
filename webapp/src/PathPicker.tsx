@@ -12,7 +12,7 @@ import { UI_ICONS } from './uiIcons'
 const MAX_ROWS = 80
 
 /** A bind field: shows the bound path and its live value, and opens a
- *  search over the vessel's paths (by path or description). Free text
+ *  search over the vessel's paths (by path, name or description). Free text
  *  stays possible for binds the server does not publish yet, nested
  *  binds and the panel's own `@` binds. */
 export function PathPicker(props: {
@@ -42,16 +42,19 @@ export function PathPicker(props: {
     [open, props.infos]
   )
   const writes = props.writes === true
+  // A filter whose chip is gone (the paths reloaded without any that
+  // take a PUT) must not keep the list empty with no chip lit.
+  const activeGroup = group === WRITABLE_GROUP && !anyWritable ? '' : group
   const results = useMemo(() => {
     if (!open) return []
-    if (group === 'recent') {
+    if (activeGroup === 'recent') {
       const recent = props.recent.map(
         (p) => byPath.get(p) ?? ({ path: p } as PathInfo)
       )
       return searchPaths(recent, query, undefined, writes)
     }
-    return searchPaths(props.infos, query, group || undefined, writes)
-  }, [open, props.infos, props.recent, byPath, query, group, writes])
+    return searchPaths(props.infos, query, activeGroup || undefined, writes)
+  }, [open, props.infos, props.recent, byPath, query, activeGroup, writes])
   const info = byPath.get(props.value)
   const typed = query.trim()
 
@@ -89,7 +92,7 @@ export function PathPicker(props: {
             type="search"
             autoFocus
             value={query}
-            placeholder="Search path or description"
+            placeholder="Search path, name or description"
             aria-label="Search Signal K paths"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -108,7 +111,7 @@ export function PathPicker(props: {
           <div className="chips" role="group" aria-label="Filter by area">
             <button
               type="button"
-              className={group === '' ? 'on' : ''}
+              className={activeGroup === '' ? 'on' : ''}
               onClick={() => setGroup('')}
             >
               all
