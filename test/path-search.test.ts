@@ -128,7 +128,8 @@ describe('writable paths', () => {
       {
         path: 'electrical.switches.bow.state',
         displayName: 'Bow',
-        writable: true
+        writable: true,
+        announced: true
       }
     ])
   })

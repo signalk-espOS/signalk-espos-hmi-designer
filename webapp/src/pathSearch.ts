@@ -11,6 +11,11 @@ export interface PathInfo {
   /** A plugin takes PUTs on it (`meta.supportsPut`), so a toggle,
    *  button or slider can switch it. */
   writable?: boolean
+  /** Only announced by a PUT handler, with no value in the tree yet.
+   *  Offered in the picker, but not a known leaf for bind resolution:
+   *  a branch like this must not turn a typed path below it into an
+   *  object-field bind. */
+  announced?: boolean
 }
 
 /** Walks GET /signalk/v1/api/vessels/self into one entry per leaf, sorted
@@ -40,6 +45,7 @@ export function collectPathInfo(tree: unknown): PathInfo[] {
         if (meta.supportsPut === true) info.writable = true
       }
       if ('value' in obj) info.value = obj.value
+      if (!isLeaf) info.announced = true
       out.push(info)
     }
     if (isLeaf) return
