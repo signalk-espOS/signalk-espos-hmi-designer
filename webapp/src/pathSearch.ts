@@ -28,8 +28,7 @@ export function collectPathInfo(tree: unknown): PathInfo[] {
     const isLeaf = ('value' in obj || 'values' in obj) && 'timestamp' in obj
     // A PUT handler announces its path before anything publishes a
     // value there, and a switch with no value yet is still switchable.
-    if (isLeaf || meta?.supportsPut === true) {
-      if (!prefix) return
+    if (prefix && (isLeaf || meta?.supportsPut === true)) {
       const info: PathInfo = { path: prefix }
       if (meta) {
         if (typeof meta.description === 'string' && meta.description)
@@ -42,9 +41,10 @@ export function collectPathInfo(tree: unknown): PathInfo[] {
       }
       if ('value' in obj) info.value = obj.value
       out.push(info)
-      return
     }
+    if (isLeaf) return
     for (const [k, v] of Object.entries(obj)) {
+      if (k === 'meta') continue
       walk(prefix ? `${prefix}.${k}` : k, v)
     }
   }

@@ -133,6 +133,23 @@ describe('writable paths', () => {
     ])
   })
 
+  it('still lists the paths under a writable node', () => {
+    const paths = collectPathInfo({
+      electrical: {
+        switches: {
+          bank: {
+            meta: { supportsPut: true },
+            state: leaf(1, { supportsPut: true })
+          }
+        }
+      }
+    }).map((i) => i.path)
+    expect(paths).toEqual([
+      'electrical.switches.bank',
+      'electrical.switches.bank.state'
+    ])
+  })
+
   it('matches the display name', () => {
     expect(searchPaths(infos, 'heater').map((i) => i.path)).toEqual([
       'automation.rules.abc.enabled'
