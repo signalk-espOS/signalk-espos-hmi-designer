@@ -50,6 +50,7 @@ export function PathPicker(props: {
   )
   // Searched only while open: a bargroup mounts one picker per bar.
   const groups = useMemo(() => (open ? pathGroups(infos) : []), [open, infos])
+  const eligible = useMemo(() => new Set(infos.map((i) => i.path)), [infos])
   const anyWritable = useMemo(
     () => open && infos.some((i) => i.writable === true),
     [open, infos]
@@ -110,8 +111,10 @@ export function PathPicker(props: {
                 e.preventDefault()
                 // Nothing typed: Enter must not bind the first path listed.
                 if (!typed) return
+                // A path typed in full is bound as typed, never a child
+                // that happens to be listed first.
                 const first = results[0]
-                pick(first ? first.path : typed)
+                pick(byPath.has(typed) || !first ? typed : first.path)
               } else if (e.key === 'Escape') {
                 e.stopPropagation()
                 setOpen(false)
@@ -195,7 +198,7 @@ export function PathPicker(props: {
             )}
           </ul>
           <div className="path-actions">
-            {typed && !byPath.has(typed) && (
+            {typed && !eligible.has(typed) && (
               <button type="button" onClick={() => pick(typed)}>
                 use “{typed}”
               </button>
