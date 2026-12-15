@@ -3,6 +3,7 @@ import {
   formatPathValue,
   pathGroups,
   searchPaths,
+  WRITABLE_GROUP,
   type PathInfo
 } from './pathSearch'
 import { UI_ICONS } from './uiIcons'
@@ -10,8 +11,17 @@ import { UI_ICONS } from './uiIcons'
 // Enough rows to scroll through; more only slows typing on a tablet.
 const MAX_ROWS = 80
 
+/** The name and description of a path, once each: plugins often set
+ *  both to the same text. */
+function describeInfo(info: PathInfo): string {
+  const parts = [info.displayName, info.description].filter(
+    (t): t is string => typeof t === 'string' && t !== ''
+  )
+  return [...new Set(parts)].join(' · ')
+}
+
 /** A bind field: shows the bound path and its live value, and opens a
- *  search over the vessel's paths (by path or description). Free text
+ *  search over the vessel's paths (by path, name or description). Free text
  *  stays possible for binds the server does not publish yet, nested
  *  binds and the panel's own `@` binds. */
 export function PathPicker(props: {
@@ -24,26 +34,40 @@ export function PathPicker(props: {
   liveValue?: string
   placeholder?: string
   label?: string
+  /** The widget PUTs to its bind: offer paths that take a PUT first. */
+  writes?: boolean
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState<string | 'recent' | ''>('')
   const byPath = props.infoByPath
-  // Searched only while open: a bargroup mounts one picker per bar.
-  const groups = useMemo(
-    () => (open ? pathGroups(props.infos) : []),
-    [open, props.infos]
+  const writes = props.writes === true
+  // A path only announced by a PUT handler has no value to show, so a
+  // widget that only reads would sit at a dash: offer those to writers.
+  const infos = useMemo(
+    () => (writes ? props.infos : props.infos.filter((i) => !i.announced)),
+    [writes, props.infos]
   )
+  // Searched only while open: a bargroup mounts one picker per bar.
+  const groups = useMemo(() => (open ? pathGroups(infos) : []), [open, infos])
+  const eligible = useMemo(() => new Set(infos.map((i) => i.path)), [infos])
+  const anyWritable = useMemo(
+    () => open && infos.some((i) => i.writable === true),
+    [open, infos]
+  )
+  // A filter whose chip is gone (the paths reloaded without any that
+  // take a PUT) must not keep the list empty with no chip lit.
+  const activeGroup = group === WRITABLE_GROUP && !anyWritable ? '' : group
   const results = useMemo(() => {
     if (!open) return []
-    if (group === 'recent') {
-      const recent = props.recent.map(
-        (p) => byPath.get(p) ?? ({ path: p } as PathInfo)
-      )
-      return searchPaths(recent, query)
+    if (activeGroup === 'recent') {
+      const recent = props.recent
+        .map((p) => byPath.get(p) ?? ({ path: p } as PathInfo))
+        .filter((i) => writes || i.announced !== true)
+      return searchPaths(recent, query, undefined, writes)
     }
-    return searchPaths(props.infos, query, group || undefined)
-  }, [open, props.infos, props.recent, byPath, query, group])
+    return searchPaths(infos, query, activeGroup || undefined, writes)
+  }, [open, infos, props.recent, byPath, query, activeGroup, writes])
   const info = byPath.get(props.value)
   const typed = query.trim()
 
@@ -70,8 +94,8 @@ export function PathPicker(props: {
           <span className="live">{props.liveValue}</span>
         )}
       </button>
-      {!open && info?.description && (
-        <div className="path-desc">{info.description}</div>
+      {!open && (info?.displayName || info?.description) && (
+        <div className="path-desc">{describeInfo(info)}</div>
       )}
       {open && (
         <div className="path-search">
@@ -79,7 +103,7 @@ export function PathPicker(props: {
             type="search"
             autoFocus
             value={query}
-            placeholder="Search path or description"
+            placeholder="Search path, name or description"
             aria-label="Search Signal K paths"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -87,8 +111,10 @@ export function PathPicker(props: {
                 e.preventDefault()
                 // Nothing typed: Enter must not bind the first path listed.
                 if (!typed) return
+                // A path typed in full is bound as typed, never a child
+                // that happens to be listed first.
                 const first = results[0]
-                pick(first ? first.path : typed)
+                pick(byPath.has(typed) || !first ? typed : first.path)
               } else if (e.key === 'Escape') {
                 e.stopPropagation()
                 setOpen(false)
@@ -98,11 +124,23 @@ export function PathPicker(props: {
           <div className="chips" role="group" aria-label="Filter by area">
             <button
               type="button"
-              className={group === '' ? 'on' : ''}
+              className={activeGroup === '' ? 'on' : ''}
               onClick={() => setGroup('')}
             >
               all
             </button>
+            {anyWritable && (
+              <button
+                type="button"
+                className={group === WRITABLE_GROUP ? 'on' : ''}
+                title="Paths that take a PUT: switches, rules, setpoints"
+                onClick={() =>
+                  setGroup(group === WRITABLE_GROUP ? '' : WRITABLE_GROUP)
+                }
+              >
+                switchable
+              </button>
+            )}
             {props.recent.length > 0 && (
               <button
                 type="button"
@@ -132,8 +170,11 @@ export function PathPicker(props: {
                   onClick={() => pick(r.path)}
                 >
                   <span className="path">{r.path}</span>
-                  {r.description && (
-                    <span className="desc">{r.description}</span>
+                  {(r.displayName || r.description || r.writable) && (
+                    <span className="desc">
+                      {r.writable && <span className="tag">switchable</span>}
+                      {describeInfo(r)}
+                    </span>
                   )}
                   <span className="val">
                     {formatPathValue(r.value, r.units)}
@@ -146,18 +187,18 @@ export function PathPicker(props: {
                 {results.length - MAX_ROWS} more, type to narrow down
               </li>
             )}
-            {results.length === 0 && props.infos.length === 0 && (
+            {results.length === 0 && infos.length === 0 && (
               <li className="muted more">
                 No paths from the Signal K server. Open the designer through the
                 server to search them, or type a path.
               </li>
             )}
-            {results.length === 0 && props.infos.length > 0 && (
+            {results.length === 0 && infos.length > 0 && (
               <li className="muted more">No path matches.</li>
             )}
           </ul>
           <div className="path-actions">
-            {typed && !byPath.has(typed) && (
+            {typed && !eligible.has(typed) && (
               <button type="button" onClick={() => pick(typed)}>
                 use “{typed}”
               </button>

@@ -709,7 +709,7 @@ export function App(): React.JSX.Element {
   const loadPaths = (): Promise<string[]> => {
     const req = fetchSelfPathInfo()
       .then((info) => {
-        const p = info.map((i) => i.path)
+        const p = info.filter((i) => !i.announced).map((i) => i.path)
         setPathInfo(info)
         setPaths(p)
         return p
