@@ -11,6 +11,15 @@ import { UI_ICONS } from './uiIcons'
 // Enough rows to scroll through; more only slows typing on a tablet.
 const MAX_ROWS = 80
 
+/** The name and description of a path, once each: plugins often set
+ *  both to the same text. */
+function describeInfo(info: PathInfo): string {
+  const parts = [info.displayName, info.description].filter(
+    (t): t is string => typeof t === 'string' && t !== ''
+  )
+  return [...new Set(parts)].join(' · ')
+}
+
 /** A bind field: shows the bound path and its live value, and opens a
  *  search over the vessel's paths (by path, name or description). Free text
  *  stays possible for binds the server does not publish yet, nested
@@ -32,16 +41,19 @@ export function PathPicker(props: {
   const [query, setQuery] = useState('')
   const [group, setGroup] = useState<string | 'recent' | ''>('')
   const byPath = props.infoByPath
-  // Searched only while open: a bargroup mounts one picker per bar.
-  const groups = useMemo(
-    () => (open ? pathGroups(props.infos) : []),
-    [open, props.infos]
-  )
-  const anyWritable = useMemo(
-    () => open && props.infos.some((i) => i.writable === true),
-    [open, props.infos]
-  )
   const writes = props.writes === true
+  // A path only announced by a PUT handler has no value to show, so a
+  // widget that only reads would sit at a dash: offer those to writers.
+  const infos = useMemo(
+    () => (writes ? props.infos : props.infos.filter((i) => !i.announced)),
+    [writes, props.infos]
+  )
+  // Searched only while open: a bargroup mounts one picker per bar.
+  const groups = useMemo(() => (open ? pathGroups(infos) : []), [open, infos])
+  const anyWritable = useMemo(
+    () => open && infos.some((i) => i.writable === true),
+    [open, infos]
+  )
   // A filter whose chip is gone (the paths reloaded without any that
   // take a PUT) must not keep the list empty with no chip lit.
   const activeGroup = group === WRITABLE_GROUP && !anyWritable ? '' : group
@@ -53,8 +65,8 @@ export function PathPicker(props: {
       )
       return searchPaths(recent, query, undefined, writes)
     }
-    return searchPaths(props.infos, query, activeGroup || undefined, writes)
-  }, [open, props.infos, props.recent, byPath, query, activeGroup, writes])
+    return searchPaths(infos, query, activeGroup || undefined, writes)
+  }, [open, infos, props.recent, byPath, query, activeGroup, writes])
   const info = byPath.get(props.value)
   const typed = query.trim()
 
@@ -82,9 +94,7 @@ export function PathPicker(props: {
         )}
       </button>
       {!open && (info?.displayName || info?.description) && (
-        <div className="path-desc">
-          {[info.displayName, info.description].filter(Boolean).join(' · ')}
-        </div>
+        <div className="path-desc">{describeInfo(info)}</div>
       )}
       {open && (
         <div className="path-search">
@@ -160,9 +170,7 @@ export function PathPicker(props: {
                   {(r.displayName || r.description || r.writable) && (
                     <span className="desc">
                       {r.writable && <span className="tag">switchable</span>}
-                      {[r.displayName, r.description]
-                        .filter(Boolean)
-                        .join(' · ')}
+                      {describeInfo(r)}
                     </span>
                   )}
                   <span className="val">
@@ -176,13 +184,13 @@ export function PathPicker(props: {
                 {results.length - MAX_ROWS} more, type to narrow down
               </li>
             )}
-            {results.length === 0 && props.infos.length === 0 && (
+            {results.length === 0 && infos.length === 0 && (
               <li className="muted more">
                 No paths from the Signal K server. Open the designer through the
                 server to search them, or type a path.
               </li>
             )}
-            {results.length === 0 && props.infos.length > 0 && (
+            {results.length === 0 && infos.length > 0 && (
               <li className="muted more">No path matches.</li>
             )}
           </ul>
