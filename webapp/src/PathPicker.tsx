@@ -60,9 +60,9 @@ export function PathPicker(props: {
   const results = useMemo(() => {
     if (!open) return []
     if (activeGroup === 'recent') {
-      const recent = props.recent.map(
-        (p) => byPath.get(p) ?? ({ path: p } as PathInfo)
-      )
+      const recent = props.recent
+        .map((p) => byPath.get(p) ?? ({ path: p } as PathInfo))
+        .filter((i) => writes || i.announced !== true)
       return searchPaths(recent, query, undefined, writes)
     }
     return searchPaths(infos, query, activeGroup || undefined, writes)
