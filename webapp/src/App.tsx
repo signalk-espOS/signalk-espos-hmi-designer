@@ -1180,6 +1180,16 @@ export function App(): React.JSX.Element {
     })
   }
 
+  // "Title only" first, then an icon the panel does not list (so it can
+  // be seen and cleared), then the panel's own.
+  const iconChoices: (string | undefined)[] = [
+    undefined,
+    ...(screen.icon !== undefined && !iconNames.includes(screen.icon)
+      ? [screen.icon]
+      : []),
+    ...iconNames
+  ]
+
   const setScreenIcon = (idx: number, icon: string | undefined): void => {
     setScreens((prev) => {
       const cur = prev[idx]
@@ -2490,42 +2500,54 @@ export function App(): React.JSX.Element {
             className="tab-icon-grid"
             role="radiogroup"
             aria-label="Icon on this screen's tab"
+            onKeyDown={(e) => {
+              // Arrow keys move the choice, as in any radio group.
+              const step =
+                e.key === 'ArrowRight' || e.key === 'ArrowDown'
+                  ? 1
+                  : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+                    ? -1
+                    : 0
+              if (step === 0) return
+              e.preventDefault()
+              const at = iconChoices.indexOf(screen.icon)
+              const n = iconChoices.length
+              const next = (at + step + n) % n
+              setScreenIcon(activeIdx, iconChoices[next])
+              const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>(
+                'button[role="radio"]'
+              )
+              btns[next]?.focus()
+            }}
           >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={screen.icon === undefined}
-              className={screen.icon === undefined ? 'on' : ''}
-              onClick={() => setScreenIcon(activeIdx, undefined)}
-            >
-              <span className="tab-icon-none" aria-hidden="true">
-                Aa
-              </span>
-              <span className="tab-icon-name">title only</span>
-            </button>
-            {[
-              ...(screen.icon !== undefined && !iconNames.includes(screen.icon)
-                ? [screen.icon]
-                : []),
-              ...iconNames
-            ].map((name) => (
-              <button
-                type="button"
-                role="radio"
-                key={name}
-                aria-checked={screen.icon === name}
-                className={screen.icon === name ? 'on' : ''}
-                title={
-                  iconNames.includes(name)
-                    ? name
-                    : `${name}: the connected panel does not list this icon`
-                }
-                onClick={() => setScreenIcon(activeIdx, name)}
-              >
-                <TabIcon art={iconArt.get(name)} />
-                <span className="tab-icon-name">{name}</span>
-              </button>
-            ))}
+            {iconChoices.map((name) => {
+              const on = screen.icon === name
+              return (
+                <button
+                  type="button"
+                  role="radio"
+                  key={name ?? ''}
+                  aria-checked={on}
+                  tabIndex={on ? 0 : -1}
+                  className={on ? 'on' : ''}
+                  title={
+                    name === undefined || iconNames.includes(name)
+                      ? name
+                      : `${name}: the connected panel does not list this icon`
+                  }
+                  onClick={() => setScreenIcon(activeIdx, name)}
+                >
+                  {name === undefined ? (
+                    <span className="tab-icon-none" aria-hidden="true">
+                      Aa
+                    </span>
+                  ) : (
+                    <TabIcon art={iconArt.get(name)} />
+                  )}
+                  <span className="tab-icon-name">{name ?? 'title only'}</span>
+                </button>
+              )
+            })}
           </div>
         </div>
       )}
