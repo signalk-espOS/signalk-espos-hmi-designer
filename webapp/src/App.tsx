@@ -505,6 +505,7 @@ function SortableTab(props: {
       className={`tab ${props.active ? 'active' : ''}${props.icon ? ' with-icon' : ''}`}
       onClick={props.onActivate}
       title={props.id}
+      aria-label={props.title || props.id}
       {...attributes}
       {...listeners}
     >
