@@ -8,6 +8,10 @@ import {
   mergeTheme,
   parseFirmwareVersion,
   tabStripModes,
+  tabIconNames,
+  tabStripLabelModes,
+  parseTabIconArt,
+  tabIconFace,
   DEFAULT_FONT_SIZES,
   fontSizeOptions,
   type AnchorWidget,
@@ -498,5 +502,90 @@ describe('font size options', () => {
     expect(px(fontSizeOptions(undefined, 'value', 28))).toEqual([
       14, 16, 20, 28, 36
     ])
+  })
+})
+
+describe('tab icons', () => {
+  const hello = (display: Record<string, unknown>) =>
+    ({
+      schema: 1,
+      display: { w: 1024, h: 600, ...display },
+      widgets: {}
+    }) as unknown as Parameters<typeof tabIconNames>[0]
+
+  it('offers no icons to firmware that lists none', () => {
+    expect(tabIconNames(undefined)).toEqual([])
+    expect(tabIconNames(hello({}))).toEqual([])
+    expect(tabStripLabelModes(hello({}))).toEqual([])
+  })
+
+  it('lists the names once, strings only', () => {
+    expect(
+      tabIconNames(hello({ tab_icons: ['engine', 'tank', 'engine', 3, ''] }))
+    ).toEqual(['engine', 'tank'])
+  })
+
+  it('ignores tab_icons that is not a list', () => {
+    expect(tabIconNames(hello({ tab_icons: 'engine' }))).toEqual([])
+  })
+
+  it('offers none only when the device lists it', () => {
+    expect(tabStripLabelModes(hello({ tab_icons: ['engine'] }))).toEqual([
+      'below'
+    ])
+    expect(
+      tabStripLabelModes(
+        hello({ tab_icons: ['engine'], tab_strip_labels: ['below', 'none'] })
+      )
+    ).toEqual(['below', 'none'])
+  })
+
+  it('reads the artwork the bundle carries', () => {
+    const json = JSON.stringify({
+      sizes: [20],
+      icons: [
+        { name: 'engine', viewBox: '0 0 24 24', d: 'M0,0 L1,1 Z' },
+        { name: 'broken', viewBox: '0 0 24 24' },
+        'junk'
+      ]
+    })
+    const art = parseTabIconArt(json)
+    expect([...art.keys()]).toEqual(['engine'])
+    expect(art.get('engine')?.d).toBe('M0,0 L1,1 Z')
+  })
+
+  it('has no artwork from a bundle built without icons', () => {
+    expect(parseTabIconArt('').size).toBe(0)
+    expect(parseTabIconArt('{not json').size).toBe(0)
+  })
+
+  it('keeps a screen icon and tab_strip_labels through JSON', () => {
+    const layout: Layout = {
+      schema: 1,
+      name: 't',
+      tab_strip_labels: 'none',
+      screens: [{ id: 'tanks', title: 'Tanks', icon: 'tank', widgets: [] }]
+    }
+    expect(JSON.parse(JSON.stringify(layout))).toEqual(layout)
+  })
+})
+
+describe('tab icon face', () => {
+  it('draws the default strip as the panel does', () => {
+    expect(tabIconFace(56, 'below')).toEqual({
+      iconPx: 28,
+      titles: true,
+      fits: true
+    })
+    expect(tabIconFace(56, 'none')).toEqual({
+      iconPx: 36,
+      titles: false,
+      fits: true
+    })
+  })
+
+  it('drops the title, then the icon, as the strip gets lower', () => {
+    expect(tabIconFace(40, 'below')).toMatchObject({ titles: false })
+    expect(tabIconFace(24, 'below')).toMatchObject({ fits: false })
   })
 })

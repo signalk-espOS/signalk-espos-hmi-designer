@@ -507,6 +507,9 @@ export type Widget =
 export interface Screen {
   id: string
   title: string
+  /** Tab icon, one of the device's `/hello.display.tab_icons`. Left out,
+   *  the tab shows the title alone. */
+  icon?: string
   widgets: Widget[]
 }
 
@@ -559,6 +562,10 @@ export interface Layout {
   /** Where that tab strip sits. Default `fixed`. Push a value only to a
    *  device that lists it in `/hello.display.tab_strip`. */
   tab_strip?: TabStripMode
+  /** What a tab with an icon shows besides it. Default `below`. Push
+   *  `none` only to a device that lists it in
+   *  `/hello.display.tab_strip_labels`. */
+  tab_strip_labels?: TabStripLabels
   /** Layout-wide color defaults, applied to the whole screen. `bg`
    *  fills the screen background (omit for the firmware's default
    *  dark theme). `fg` and `accent` are the fallback text/indicator
@@ -730,6 +737,11 @@ export interface HelloResponse {
     /** The `tab_strip` values the device draws. Absent on older
      *  firmware, which draws every layout fixed. */
     tab_strip?: string[]
+    /** The names a screen's `icon` may take. Absent on firmware without
+     *  tab icons. */
+    tab_icons?: string[]
+    /** The `tab_strip_labels` values the device draws. */
+    tab_strip_labels?: string[]
     /** The `theme.mode` values the device accepts. Absent on firmware
      *  without panel themes. */
     themes?: string[]
@@ -844,6 +856,102 @@ export function tabStripModes(
     modes.push('overlay-bottom')
   }
   return modes
+}
+
+/** What a tab with an icon shows besides it. `below`: the title, small,
+ *  under the icon. `none`: the icon alone, larger. */
+export type TabStripLabels = 'below' | 'none'
+
+/** The icon names a device lists for its tabs, each once. Empty for
+ *  firmware without tab icons. */
+export function tabIconNames(
+  hello: HelloResponse | null | undefined
+): string[] {
+  // Checked as an array: a string would match by substring.
+  const listed = hello?.display?.tab_icons
+  if (!Array.isArray(listed)) return []
+  const names = listed.filter(
+    (n): n is string => typeof n === 'string' && n !== ''
+  )
+  return [...new Set(names)]
+}
+
+/** The `tab_strip_labels` values a device draws: `below` wherever it has
+ *  tab icons, `none` when it lists it. Empty without tab icons. */
+export function tabStripLabelModes(
+  hello: HelloResponse | null | undefined
+): TabStripLabels[] {
+  if (tabIconNames(hello).length === 0) return []
+  const modes: TabStripLabels[] = ['below']
+  const listed = hello?.display?.tab_strip_labels
+  if (Array.isArray(listed) && listed.includes('none')) modes.push('none')
+  return modes
+}
+
+/** The pixel sizes the panel compiles its tab icon font in. */
+export const TAB_ICON_SIZES: readonly number[] = [20, 28, 36]
+// Montserrat 14's line height, the title under an icon.
+const TAB_TITLE_LINE = 16
+const TAB_STRIP_PAD = 4
+
+/** How the panel draws a tab with an icon in a strip `stripH` high, as
+ *  layout_player.cpp works it out: the icon size, whether the title
+ *  shows under it, and whether the icon fits at all (else the tab shows
+ *  its title as without one). */
+export function tabIconFace(
+  stripH: number,
+  labels: TabStripLabels
+): { iconPx: number; titles: boolean; fits: boolean } {
+  const iconFont = (want: number): number => {
+    let best = TAB_ICON_SIZES[0] ?? 20
+    for (const px of TAB_ICON_SIZES) if (px <= want) best = px
+    return best
+  }
+  const btnH = stripH - 2 * TAB_STRIP_PAD
+  const titled = iconFont(Math.trunc(stripH / 2))
+  const titles = labels !== 'none' && titled + 1 + TAB_TITLE_LINE <= btnH
+  const iconPx = titles ? titled : iconFont(Math.trunc((stripH * 9) / 14))
+  return { iconPx, titles, fits: iconPx <= btnH }
+}
+
+/** One tab icon's artwork, as the renderer bundle carries it: one SVG
+ *  path, filled nonzero. */
+export interface TabIconArt {
+  name: string
+  viewBox: string
+  d: string
+}
+
+/** The icon artwork from the bundle's `jlp_icons()` JSON, by name. Empty
+ *  for a bundle built without icons or anything malformed. */
+export function parseTabIconArt(json: string): Map<string, TabIconArt> {
+  const out = new Map<string, TabIconArt>()
+  if (json === '') return out
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(json)
+  } catch {
+    return out
+  }
+  const list: unknown =
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as { icons?: unknown }).icons
+      : parsed
+  if (!Array.isArray(list)) return out
+  for (const e of list as unknown[]) {
+    if (!e || typeof e !== 'object') continue
+    const { name, viewBox, d } = e as Record<string, unknown>
+    if (
+      typeof name === 'string' &&
+      name !== '' &&
+      typeof viewBox === 'string' &&
+      typeof d === 'string' &&
+      d !== ''
+    ) {
+      out.set(name, { name, viewBox, d })
+    }
+  }
+  return out
 }
 
 /** The font sizes of firmware that does not list its own. */
