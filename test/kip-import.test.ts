@@ -72,9 +72,7 @@ describe('kipPath', () => {
     expect(kipPath('vessels.self.environment.depth.belowKeel')).toBe(
       'environment.depth.belowKeel'
     )
-    expect(kipPath('navigation.attitude#/roll')).toBe(
-      'navigation.attitude.roll'
-    )
+    expect(kipPath('navigation.attitude#/roll')).toBeNull()
     expect(kipPath('vessels.urn:mrn:imo:mmsi:1.navigation.position')).toBeNull()
     expect(kipPath('')).toBeNull()
     expect(kipPath(7)).toBeNull()

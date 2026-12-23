@@ -237,15 +237,16 @@ function leaves(
   return out.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x)
 }
 
-/** A KIP path as a self path, or null for another vessel's or none. */
+/** A KIP path as a self path, or null for another vessel's, none, or a
+ *  member of an object (SKip's navigation.attitude#/roll), which a panel
+ *  cannot subscribe to. */
 export function kipPath(p: unknown): string | null {
   if (typeof p !== 'string') return null
   let s = p.trim()
   if (s.startsWith('vessels.self.')) s = s.slice('vessels.self.'.length)
   else if (s.startsWith('self.')) s = s.slice('self.'.length)
   else if (s.startsWith('vessels.')) return null
-  // SKip names a member of an object as navigation.attitude#/roll
-  s = s.replace('#/', '.')
+  if (s.includes('#')) return null
   return s !== '' && /^[A-Za-z0-9_.:-]+$/.test(s) ? s : null
 }
 
@@ -316,9 +317,11 @@ function convert(
   const missing = (k: string): Converted => {
     const raw = slot(k)?.path
     return none(
-      typeof raw === 'string' && raw
-        ? `path "${raw}" is not this vessel's`
-        : 'no path set'
+      typeof raw !== 'string' || !raw
+        ? 'no path set'
+        : raw.includes('#')
+          ? `path "${raw}" is a member of an object, which a panel cannot bind`
+          : `path "${raw}" is not this vessel's`
     )
   }
 

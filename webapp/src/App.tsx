@@ -1740,10 +1740,15 @@ export function App(): React.JSX.Element {
   // Replaces the entire designer state (screens + statusOverlay) with
   // a loaded Layout. Also re-fetches zones for every bound path so
   // colors appear immediately.
+  // Counts the operations that replace the layout (Load, Import, Clear,
+  // Generate), so a generation that waited on the server can tell whether
+  // one came in between; a unit prefill does not count.
+  const layoutOps = useRef(0)
   // `keepUnits`: the layout's display blocks were written on purpose (an
   // import, a generated layout), so the server's units must not fill in
   // the fields that look like defaults.
   const adoptLayout = (raw: Layout, keepUnits = false): void => {
+    layoutOps.current++
     const l = migrateLayout(raw)
     setScreens(
       l.screens.length > 0
@@ -1884,6 +1889,7 @@ export function App(): React.JSX.Element {
       message: 'Clear the canvas? All screens and widgets will be removed.',
       action: 'clear',
       run: () => {
+        layoutOps.current++
         setScreens([{ id: 'main', title: 'Main', widgets: [] }])
         setActiveIdx(0)
         setSelectedId(null)
@@ -2143,7 +2149,7 @@ export function App(): React.JSX.Element {
   }
 
   const generateFromServer = async (): Promise<void> => {
-    const startScreens = layoutDocRef.current.screens
+    const startOps = layoutOps.current
     setFileMsg('generate: reading units from the server…')
     const wanted = generateMetaPaths(pathInfo)
     const meta = new Map<string, PathMeta>()
@@ -2170,7 +2176,7 @@ export function App(): React.JSX.Element {
     }
     // A Clear, Load or Import while the units were read wins over this.
     const now = layoutDocRef.current
-    if (now.screens !== startScreens) {
+    if (layoutOps.current !== startOps) {
       setFileMsg('generate: dropped, the layout changed meanwhile')
       return
     }
