@@ -5,6 +5,7 @@ import { PathPicker } from './PathPicker'
 import type { PathInfo } from './pathSearch'
 import {
   SELECT_MAX_OPTIONS,
+  selectOptionProblem,
   TANK_FLUIDS,
   type AutopilotMode,
   type CompassMarker,
@@ -441,63 +442,75 @@ export function WidgetSheet(props: {
                     updateWidget(selected.id, { options })
                   }
                   const t = optionType(o)
+                  const problem = selectOptionProblem(o)
                   return (
-                    <div className="option-row" key={i}>
-                      <input
-                        aria-label={`option ${i + 1} label`}
-                        value={o.label ?? ''}
-                        placeholder={String(o.value)}
-                        onChange={(e) =>
-                          set({ ...o, label: e.target.value || undefined })
-                        }
-                      />
-                      {t === 'bool' ? (
-                        <select
-                          aria-label={`option ${i + 1} value`}
-                          value={o.value === true ? 'true' : 'false'}
+                    <React.Fragment key={i}>
+                      <div className="option-row">
+                        <input
+                          aria-label={`option ${i + 1} label`}
+                          value={o.label ?? ''}
+                          placeholder={String(o.value)}
                           onChange={(e) =>
-                            set({ ...o, value: e.target.value === 'true' })
+                            set({ ...o, label: e.target.value || undefined })
+                          }
+                        />
+                        {t === 'bool' ? (
+                          <select
+                            aria-label={`option ${i + 1} value`}
+                            value={o.value === true ? 'true' : 'false'}
+                            onChange={(e) =>
+                              set({ ...o, value: e.target.value === 'true' })
+                            }
+                          >
+                            <option value="true">true</option>
+                            <option value="false">false</option>
+                          </select>
+                        ) : t === 'number' ? (
+                          <NumberField
+                            value={typeof o.value === 'number' ? o.value : 0}
+                            onChange={(n) => set({ ...o, value: n })}
+                          />
+                        ) : (
+                          <input
+                            aria-label={`option ${i + 1} value`}
+                            value={String(o.value)}
+                            onChange={(e) =>
+                              set({ ...o, value: e.target.value })
+                            }
+                          />
+                        )}
+                        <select
+                          aria-label={`option ${i + 1} type`}
+                          value={t}
+                          onChange={(e) =>
+                            set(retype(o, e.target.value as OptionType))
                           }
                         >
-                          <option value="true">true</option>
-                          <option value="false">false</option>
+                          <option value="text">text</option>
+                          <option value="number">number</option>
+                          <option value="bool">on/off</option>
                         </select>
-                      ) : t === 'number' ? (
-                        <NumberField
-                          value={typeof o.value === 'number' ? o.value : 0}
-                          onChange={(n) => set({ ...o, value: n })}
-                        />
-                      ) : (
-                        <input
-                          aria-label={`option ${i + 1} value`}
-                          value={String(o.value)}
-                          onChange={(e) => set({ ...o, value: e.target.value })}
-                        />
+                        <button
+                          type="button"
+                          disabled={selected.options.length <= 2}
+                          title="Remove this option"
+                          onClick={() =>
+                            updateWidget(selected.id, {
+                              options: selected.options.filter(
+                                (_, j) => j !== i
+                              )
+                            })
+                          }
+                        >
+                          ×
+                        </button>
+                      </div>
+                      {problem && (
+                        <p className="err">
+                          The panel refuses this option: {problem}.
+                        </p>
                       )}
-                      <select
-                        aria-label={`option ${i + 1} type`}
-                        value={t}
-                        onChange={(e) =>
-                          set(retype(o, e.target.value as OptionType))
-                        }
-                      >
-                        <option value="text">text</option>
-                        <option value="number">number</option>
-                        <option value="bool">on/off</option>
-                      </select>
-                      <button
-                        type="button"
-                        disabled={selected.options.length <= 2}
-                        title="Remove this option"
-                        onClick={() =>
-                          updateWidget(selected.id, {
-                            options: selected.options.filter((_, j) => j !== i)
-                          })
-                        }
-                      >
-                        ×
-                      </button>
-                    </div>
+                    </React.Fragment>
                   )
                 })}
                 <button
@@ -505,10 +518,11 @@ export function WidgetSheet(props: {
                   disabled={selected.options.length >= SELECT_MAX_OPTIONS}
                   onClick={() => {
                     const last = selected.options[selected.options.length - 1]
+                    // the panel refuses an empty text, so start with a name
                     const value: SelectOption['value'] =
                       last && typeof last.value === 'number'
                         ? last.value + 1
-                        : ''
+                        : `option ${selected.options.length + 1}`
                     updateWidget(selected.id, {
                       options: [...selected.options, { value }]
                     })

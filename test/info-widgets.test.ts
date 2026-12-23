@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import type { Layout, Widget } from '../webapp/src/schema'
+import {
+  selectOptionProblem,
+  type Layout,
+  type Widget
+} from '../webapp/src/schema'
 import {
   bindsOf,
   fixedSourcesOf,
@@ -125,5 +129,19 @@ describe('info widget kinds', () => {
       ]
     }
     expect(JSON.parse(JSON.stringify(layout))).toEqual(layout)
+  })
+})
+
+describe('select options the panel takes', () => {
+  it('refuses what the panel could not send as written', () => {
+    expect(selectOptionProblem({ value: 'slow' })).toBeNull()
+    expect(selectOptionProblem({ value: true })).toBeNull()
+    expect(selectOptionProblem({ value: 2147483647 })).toBeNull()
+    expect(selectOptionProblem({ value: 12.3457 })).toBeNull()
+    expect(selectOptionProblem({ value: 0.1 })).toBeNull()
+    expect(selectOptionProblem({ value: '' })).not.toBeNull()
+    expect(selectOptionProblem({ value: 'null' })).not.toBeNull()
+    expect(selectOptionProblem({ value: 2147483648 })).not.toBeNull()
+    expect(selectOptionProblem({ value: 12.345678 })).not.toBeNull()
   })
 })

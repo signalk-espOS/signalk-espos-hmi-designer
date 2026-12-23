@@ -533,6 +533,27 @@ export interface AlertWidget extends WidgetCommon {
 
 export const SELECT_MAX_OPTIONS = 6
 
+/** Why the panel would refuse an option, or null. It sends a value as
+ *  written, so it takes whole numbers that fit 32 bits and numbers of at
+ *  most 6 significant digits; "" and "null" read as no value on the
+ *  path, so no button could light for them. */
+export function selectOptionProblem(o: SelectOption): string | null {
+  const v = o.value
+  if (typeof v === 'string')
+    return v === '' || v === 'null'
+      ? 'a text value is neither empty nor "null"'
+      : null
+  if (typeof v !== 'number') return null
+  if (!Number.isFinite(v)) return 'not a number'
+  if (Number.isInteger(v))
+    return v < -2147483648 || v > 2147483647
+      ? 'whole numbers fit 32 bits (±2147483647)'
+      : null
+  return Number(Math.fround(v).toPrecision(6)) === v
+    ? null
+    : 'at most 6 significant digits'
+}
+
 export type Widget =
   | LabelWidget
   | ValueWidget
