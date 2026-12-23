@@ -1,0 +1,665 @@
+// Turns a KIP or SKip configuration (the JSON either app downloads from
+// its settings) into designer screens: one screen per dashboard, each
+// widget where KIP had it, scaled to the page. The mapping of KIP's
+// widgets, units and grid follows the idea of DisplaySK's importer
+// (OpenFairWind/DisplaySK, Apache-2.0); the code is this designer's own.
+
+import type { DisplayConfig, Screen, Widget, WidgetKind } from './schema'
+
+/** KIP lays a dashboard out on a 24 × 24 grid that fills the screen. */
+const KIP_GRID = 24
+
+const KIP_COLORS: Record<string, string> = {
+  blue: '#3298ff',
+  green: '#00d000',
+  orange: '#ff9100',
+  yellow: '#ffdf00',
+  pink: '#fc0fc0',
+  purple: '#a020f0',
+  grey: '#b5b5b5'
+}
+
+/** A KIP measure (`convertUnitTo`) as SI = shown × a + b, and the unit
+ *  the tile prints. */
+const KIP_MEASURES: Record<string, { a: number; b: number; unit: string }> = {
+  knots: { a: 0.514444444, b: 0, unit: 'kn' },
+  'm/s': { a: 1, b: 0, unit: 'm/s' },
+  kph: { a: 1 / 3.6, b: 0, unit: 'km/h' },
+  mph: { a: 0.44704, b: 0, unit: 'mph' },
+  K: { a: 1, b: 0, unit: 'K' },
+  celsius: { a: 1, b: 273.15, unit: '°C' },
+  fahrenheit: { a: 5 / 9, b: 273.15 - (32 * 5) / 9, unit: '°F' },
+  m: { a: 1, b: 0, unit: 'm' },
+  mm: { a: 0.001, b: 0, unit: 'mm' },
+  feet: { a: 0.3048, b: 0, unit: 'ft' },
+  inch: { a: 0.0254, b: 0, unit: 'in' },
+  fathom: { a: 1.8288, b: 0, unit: 'fm' },
+  nm: { a: 1852, b: 0, unit: 'nm' },
+  km: { a: 1000, b: 0, unit: 'km' },
+  mi: { a: 1609.344, b: 0, unit: 'mi' },
+  V: { a: 1, b: 0, unit: 'V' },
+  mV: { a: 0.001, b: 0, unit: 'mV' },
+  A: { a: 1, b: 0, unit: 'A' },
+  mA: { a: 0.001, b: 0, unit: 'mA' },
+  W: { a: 1, b: 0, unit: 'W' },
+  kW: { a: 1000, b: 0, unit: 'kW' },
+  rad: { a: 1, b: 0, unit: 'rad' },
+  deg: { a: Math.PI / 180, b: 0, unit: '°' },
+  'rad/s': { a: 1, b: 0, unit: 'rad/s' },
+  'deg/s': { a: Math.PI / 180, b: 0, unit: '°/s' },
+  'deg/min': { a: Math.PI / 180 / 60, b: 0, unit: '°/min' },
+  rpm: { a: 1 / 60, b: 0, unit: 'rpm' },
+  Hz: { a: 1, b: 0, unit: 'Hz' },
+  Pa: { a: 1, b: 0, unit: 'Pa' },
+  hPa: { a: 100, b: 0, unit: 'hPa' },
+  mbar: { a: 100, b: 0, unit: 'mbar' },
+  kPa: { a: 1000, b: 0, unit: 'kPa' },
+  bar: { a: 1e5, b: 0, unit: 'bar' },
+  psi: { a: 6894.757, b: 0, unit: 'psi' },
+  liter: { a: 0.001, b: 0, unit: 'L' },
+  gallon: { a: 0.00378541, b: 0, unit: 'gal' },
+  'm3/s': { a: 1, b: 0, unit: 'm³/s' },
+  'l/h': { a: 1 / 3.6e6, b: 0, unit: 'L/h' },
+  'g/h': { a: 0.00378541 / 3600, b: 0, unit: 'gal/h' },
+  percent: { a: 0.01, b: 0, unit: '%' },
+  percentraw: { a: 1, b: 0, unit: '%' },
+  ratio: { a: 1, b: 0, unit: '' },
+  s: { a: 1, b: 0, unit: 's' },
+  Minutes: { a: 60, b: 0, unit: 'min' },
+  Hours: { a: 3600, b: 0, unit: 'h' },
+  unitless: { a: 1, b: 0, unit: '' },
+  ' ': { a: 1, b: 0, unit: '' },
+  '': { a: 1, b: 0, unit: '' }
+}
+
+/** KIP widgets that have nothing to match here, by name for the
+ *  skipped list. */
+const KIP_NAMES: Record<string, string> = {
+  'widget-ais-radar': 'an AIS radar',
+  'widget-iframe': 'a web page',
+  'widget-video': 'a video',
+  'widget-solar-charger': 'a solar charger',
+  'widget-charger': 'a charger',
+  'widget-alternator': 'an alternator',
+  'widget-inverter': 'an inverter',
+  'widget-ac': 'an AC monitor',
+  'widget-anchor-alarm': 'an anchor alarm',
+  'widget-hoekens-anchor-alarm': 'an anchor alarm',
+  'widget-racer-line': 'a start line',
+  'widget-racer-timer': 'a race timer',
+  'widget-racetimer': 'a race timer',
+  'widget-position': 'a position',
+  'widget-datetime': 'a clock',
+  'widget-tutorial': 'the tutorial',
+  'widget-login': 'a login'
+}
+
+export class KipError extends Error {}
+
+export interface KipImportOptions {
+  pageW: number
+  pageH: number
+  /** The kinds the target display renders. */
+  kinds: ReadonlySet<WidgetKind>
+}
+
+export interface KipSkip {
+  dashboard: string
+  widget: string
+  reason: string
+}
+
+export interface KipImportResult {
+  /** "KIP", "SKip", or "KIP or SKip" when the file does not say. */
+  source: string
+  screens: Screen[]
+  skipped: KipSkip[]
+}
+
+type Obj = Record<string, unknown>
+
+const isObj = (v: unknown): v is Obj =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const num = (v: unknown): number | undefined => {
+  const n =
+    typeof v === 'number'
+      ? v
+      : typeof v === 'string' && v !== ''
+        ? Number(v)
+        : NaN
+  return Number.isFinite(n) ? n : undefined
+}
+
+/** Whether a parsed JSON file looks like a KIP or SKip configuration,
+ *  so an import can tell it from a layout. */
+export function isKipConfig(json: unknown): boolean {
+  if (Array.isArray(json))
+    return json.some(
+      (d) => isObj(d) && (Array.isArray(d.configuration) || 'selector' in d)
+    )
+  return (
+    isObj(json) &&
+    (Array.isArray(json.dashboards) ||
+      Array.isArray(json.configuration) ||
+      (isObj(json.widget) && 'layout' in json))
+  )
+}
+
+interface Dashboard {
+  name: string
+  nodes: Obj[]
+}
+
+function dashboardsOf(json: unknown): {
+  source: string
+  si: boolean
+  list: Dashboard[]
+} {
+  let raw: unknown[]
+  if (
+    isObj(json) &&
+    isObj(json.widget) &&
+    'layout' in json &&
+    !Array.isArray(json.dashboards)
+  )
+    throw new KipError(
+      'a KIP configuration older than version 11: open it once in KIP to upgrade it, then download it again'
+    )
+  if (isObj(json) && Array.isArray(json.dashboards)) raw = json.dashboards
+  else if (isObj(json) && Array.isArray(json.configuration)) raw = [json]
+  else if (
+    Array.isArray(json) &&
+    json.some((d) => isObj(d) && Array.isArray(d.configuration))
+  )
+    raw = json
+  else if (Array.isArray(json) && json.some((n) => isObj(n) && 'selector' in n))
+    raw = [{ name: 'Dashboard', configuration: json }]
+  else throw new KipError('not a KIP or SKip configuration (no dashboards)')
+  const app = isObj(json) && isObj(json.app) ? json.app : undefined
+  const version = num(app?.configVersion)
+  // KIP stops at config version 12, SKip goes on from 13 and keeps
+  // gauge scales in SI units from 22 on.
+  const source =
+    version === undefined ? 'KIP or SKip' : version > 12 ? 'SKip' : 'KIP'
+  const list = raw.filter(isObj).map((d, i) => ({
+    name:
+      typeof d.name === 'string' && d.name.trim() !== ''
+        ? d.name.trim()
+        : `Dashboard ${i + 1}`,
+    nodes: Array.isArray(d.configuration) ? d.configuration.filter(isObj) : []
+  }))
+  return { source, si: version !== undefined && version >= 22, list }
+}
+
+interface Box {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** The dashboard's widgets with groups opened up, each with its box as
+ *  a share of the page. */
+function leaves(
+  nodes: Obj[],
+  box: Box,
+  cols: number,
+  rows: number
+): { node: Obj; box: Box }[] {
+  const out: { node: Obj; box: Box }[] = []
+  const n = (v: unknown): number => {
+    const x = num(v)
+    return x !== undefined && x >= 0 ? x : 0
+  }
+  for (const nd of nodes) {
+    // kept on the grid, whatever the file says
+    const x = Math.min(n(nd.x), cols - 1)
+    const y = Math.min(n(nd.y), rows - 1)
+    const w = Math.min(n(nd.w) || 1, cols - x)
+    const h = Math.min(n(nd.h) || 1, rows - y)
+    const b: Box = {
+      x: box.x + (box.w * x) / cols,
+      y: box.y + (box.h * y) / rows,
+      w: (box.w * w) / cols,
+      h: (box.h * h) / rows
+    }
+    const sub = isObj(nd.subGridOpts) ? nd.subGridOpts : undefined
+    const kids =
+      sub && Array.isArray(sub.children) ? sub.children.filter(isObj) : null
+    if (kids) {
+      // a group lays its children on a grid as wide as itself
+      const kc = Math.max(w, ...kids.map((k) => n(k.x) + (n(k.w) || 1)))
+      const kr = Math.max(h, ...kids.map((k) => n(k.y) + (n(k.h) || 1)))
+      out.push(...leaves(kids, b, kc, kr))
+    } else out.push({ node: nd, box: b })
+  }
+  return out.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x)
+}
+
+/** A KIP path as a self path, or null for another vessel's or none. */
+export function kipPath(p: unknown): string | null {
+  if (typeof p !== 'string') return null
+  let s = p.trim()
+  if (s.startsWith('vessels.self.')) s = s.slice('vessels.self.'.length)
+  else if (s.startsWith('self.')) s = s.slice('self.'.length)
+  else if (s.startsWith('vessels.')) return null
+  // SKip names a member of an object as navigation.attitude#/roll
+  s = s.replace('#/', '.')
+  return s !== '' && /^[A-Za-z0-9_.:-]+$/.test(s) ? s : null
+}
+
+/** A widget body before it has an id and a place. */
+type Part = { type: WidgetKind; label?: string; [k: string]: unknown }
+
+/** One converted KIP widget: its parts, each on a share of its box. */
+interface Converted {
+  parts: { part: Part; cell: Box }[]
+  name: string
+  reason?: string
+}
+
+const WHOLE: Box = { x: 0, y: 0, w: 1, h: 1 }
+
+function labelOf(path: string): string {
+  const last = path.split('.').slice(-1)[0] ?? path
+  const s = last.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+/** Several parts in one KIP widget, side by side in two columns at
+ *  most, or in one row for a wide widget. */
+function spread(name: string, parts: Part[], node: Obj): Converted {
+  const wide = (num(node.w) ?? 1) > (num(node.h) ?? 1)
+  const across = parts.length > 2 ? 2 : wide ? parts.length : 1
+  const down = Math.ceil(parts.length / across)
+  return {
+    name,
+    parts: parts.map((part, i) => ({
+      part,
+      cell: {
+        x: (i % across) / across,
+        y: Math.floor(i / across) / down,
+        w: 1 / across,
+        h: 1 / down
+      }
+    }))
+  }
+}
+
+function convert(
+  node: Obj,
+  si: boolean,
+  can: (k: WidgetKind) => boolean
+): Converted {
+  const input = isObj(node.input) ? node.input : {}
+  const wp = isObj(input.widgetProperties) ? input.widgetProperties : {}
+  const sel = String(node.selector ?? wp.type ?? '')
+  const cfg = isObj(wp.config) ? wp.config : {}
+  const paths = cfg.paths
+  const slot = (k: string): Obj | undefined =>
+    isObj(paths) && isObj(paths[k]) ? (paths[k] as Obj) : undefined
+  const pathOf = (k: string): string | null => kipPath(slot(k)?.path)
+  const name = typeof cfg.displayName === 'string' ? cfg.displayName.trim() : ''
+  const color = KIP_COLORS[String(cfg.color ?? '').toLowerCase()]
+  const tint = color ? { fg_color: color } : {}
+  const title = name || KIP_NAMES[sel] || sel || 'widget'
+  const none = (reason: string): Converted => ({
+    parts: [],
+    name: title,
+    reason
+  })
+  const one = (part: Part): Converted => ({
+    parts: [{ part, cell: WHOLE }],
+    name: title
+  })
+  const missing = (k: string): Converted => {
+    const raw = slot(k)?.path
+    return none(
+      typeof raw === 'string' && raw
+        ? `path "${raw}" is not this vessel's`
+        : 'no path set'
+    )
+  }
+
+  // The tile's format and, for a gauge, its scale in the shown unit.
+  const shown = (
+    k: string,
+    measureOf?: unknown
+  ): { display: DisplayConfig; a: number; b: number } => {
+    const m = String(measureOf ?? slot(k)?.convertUnitTo ?? '')
+    const u = KIP_MEASURES[m] ?? { a: 1, b: 0, unit: m }
+    const dec = num(cfg.numDecimal)
+    // 1 / 0.514444444 is 1.9438444…; ten digits are plenty
+    const tidy = (v: number): number => Number(v.toPrecision(10))
+    return {
+      display: {
+        unit: u.unit,
+        scale: tidy(1 / u.a),
+        offset: tidy(-u.b / u.a) || 0,
+        decimals:
+          dec === undefined ? 1 : Math.max(0, Math.min(3, Math.round(dec)))
+      },
+      a: u.a,
+      b: u.b
+    }
+  }
+  const scaled = (
+    k: string
+  ): { display: DisplayConfig; min: number; max: number } | null => {
+    const s = shown(k)
+    const sc = isObj(cfg.displayScale) ? cfg.displayScale : {}
+    const bound = (v: unknown): number | undefined => {
+      const x = num(v)
+      if (x === undefined) return undefined
+      // SKip 22 and later keep the scale in SI, the others as shown
+      return si ? (x - s.b) / s.a : x
+    }
+    const lo = bound(sc.lower)
+    const hi = bound(sc.upper)
+    if (lo === undefined || hi === undefined || !(hi > lo)) return null
+    const r = (v: number): number => Math.round(v * 1000) / 1000
+    return { display: s.display, min: r(lo), max: r(hi) }
+  }
+
+  switch (sel) {
+    case 'widget-numeric': {
+      const path = pathOf('numericPath')
+      if (!path) return missing('numericPath')
+      if (!can('value')) return none('the display has no value tile')
+      return one({
+        type: 'value',
+        label: name || labelOf(path),
+        bind: path,
+        display: shown('numericPath').display,
+        ...tint
+      })
+    }
+    case 'widget-text':
+    case 'widget-multi-state-switch': {
+      const k = sel === 'widget-text' ? 'stringPath' : 'controlPath'
+      const path = pathOf(k)
+      if (!path) return missing(k)
+      return one({
+        type: 'label',
+        label: name || labelOf(path),
+        bind: path,
+        ...tint
+      })
+    }
+    case 'widget-label':
+      return one({ type: 'label', label: name || 'Label', ...tint })
+    case 'widget-gauge-ng-radial':
+    case 'widget-gauge-steel':
+    case 'widget-gauge-ng-linear':
+    case 'widget-simple-linear':
+    case 'widget-slider': {
+      const path = pathOf('gaugePath')
+      if (!path) return missing('gaugePath')
+      const kind: WidgetKind =
+        sel === 'widget-slider'
+          ? 'slider'
+          : sel.includes('linear')
+            ? 'bar'
+            : 'arc'
+      const sc = scaled('gaugePath')
+      const label = name || labelOf(path)
+      if (!can(kind) || !sc) {
+        // a gauge with no scale reads as a plain number
+        if (kind === 'slider' || !can('value'))
+          return none(sc ? `the display has no ${kind}` : 'no scale set')
+        return one({
+          type: 'value',
+          label,
+          bind: path,
+          display: shown('gaugePath').display,
+          ...tint
+        })
+      }
+      const gauge = isObj(cfg.gauge) ? cfg.gauge : {}
+      return one({
+        type: kind,
+        label,
+        bind: path,
+        display: sc.display,
+        min: sc.min,
+        max: sc.max,
+        ...(kind === 'bar' && gauge.subType === 'vertical'
+          ? { vertical: true }
+          : {}),
+        ...tint
+      })
+    }
+    case 'widget-gauge-ng-compass':
+    case 'widget-gauge-steel-compass': {
+      const path = pathOf('gaugePath')
+      if (!path) return missing('gaugePath')
+      if (can('compass') && /^navigation\.heading(Magnetic|True)$/.test(path))
+        return one({
+          type: 'compass',
+          label: name || 'Heading',
+          heading_ref: path.endsWith('True') ? 'true' : 'magnetic'
+        })
+      if (!can('value')) return none('the display has no compass for this path')
+      return one({
+        type: 'value',
+        label: name || labelOf(path),
+        bind: path,
+        display: shown('gaugePath', 'deg').display
+      })
+    }
+    case 'widget-wind-steer':
+    case 'widget-windsteer':
+    case 'widget-racesteer':
+      if (!can('wind')) return none('the display has no wind instrument')
+      return one({ type: 'wind', label: name || 'Wind' })
+    case 'widget-heel-gauge':
+    case 'widget-horizon':
+    case 'widget-sea-horizon':
+      if (!can('heel')) return none('the display has no heel gauge')
+      return one({ type: 'heel', label: name || 'Heel' })
+    case 'widget-autopilot':
+      if (!can('autopilot')) return none('the display has no autopilot')
+      return one({ type: 'autopilot', label: name || 'Autopilot' })
+    case 'widget-freeboardsk':
+      if (!can('chart')) return none('the display has no chart')
+      return one({ type: 'chart', label: name || 'Chart' })
+    case 'widget-data-chart': {
+      const path = kipPath(cfg.datachartPath)
+      if (!path) return none('no path set')
+      if (!can('trend')) return none('the display has no trend')
+      const per: Record<string, number> = { second: 1, minute: 60, hour: 3600 }
+      const span = (num(cfg.period) ?? 10) * (per[String(cfg.timeScale)] ?? 60)
+      return one({
+        type: 'trend',
+        label: name || labelOf(path),
+        bind: path,
+        display: shown('', cfg.convertUnitTo).display,
+        window_s: Math.max(60, Math.min(86400, Math.round(span)))
+      })
+    }
+    case 'widget-boolean-switch': {
+      const list: Obj[] = Array.isArray(paths)
+        ? paths.filter(isObj)
+        : isObj(paths)
+          ? Object.entries(paths).flatMap(([k, v]) =>
+              isObj(v) ? [{ pathID: k, ...v }] : []
+            )
+          : []
+      const ctrls = Array.isArray(cfg.multiChildCtrls)
+        ? cfg.multiChildCtrls.filter(isObj)
+        : []
+      const made: Part[] = []
+      for (const c of ctrls) {
+        const p = list.find((x) => x.pathID === c.pathID)
+        const path = p ? kipPath(p.path) : null
+        if (!path) continue
+        const label =
+          typeof c.ctrlLabel === 'string' && c.ctrlLabel
+            ? c.ctrlLabel
+            : labelOf(path)
+        const on = c.isNumeric === true ? 1 : true
+        const off = c.isNumeric === true ? 0 : false
+        // KIP's control types: 1 a toggle, 2 a push button, 3 a light
+        const t = String(c.type)
+        if (t === '3' && can('lamp'))
+          made.push({ type: 'lamp', label, bind: path })
+        else if (t === '2' && can('button'))
+          made.push({
+            type: 'button',
+            label,
+            bind: path,
+            press_value: on,
+            release_value: off
+          })
+        else if (t !== '2' && t !== '3' && can('toggle'))
+          made.push({ type: 'toggle', label, bind: path })
+      }
+      if (made.length === 0) return none('switch panel with no paths')
+      const w = num(node.w) ?? 1
+      const h = num(node.h) ?? 1
+      const tall = h >= w
+      return {
+        name: title,
+        parts: made.map((part, i) => ({
+          part,
+          cell: tall
+            ? { x: 0, y: i / made.length, w: 1, h: 1 / made.length }
+            : { x: i / made.length, y: 0, w: 1 / made.length, h: 1 }
+        }))
+      }
+    }
+    case 'widget-bms': {
+      const bms = isObj(cfg.bms) ? cfg.bms : {}
+      const tracked = Array.isArray(bms.trackedDevices)
+        ? bms.trackedDevices.filter(isObj)
+        : []
+      const ids = [
+        ...new Set(
+          tracked
+            .map((t) => (typeof t.id === 'string' ? t.id : ''))
+            .filter((id) => /^[A-Za-z0-9_-]+$/.test(id))
+        )
+      ]
+      if (ids.length === 0)
+        return none('battery monitor with no batteries chosen')
+      if (!can('battery')) return none('the display has no battery widget')
+      return spread(
+        title,
+        ids.map((id) => {
+          const base = `electrical.batteries.${id}`
+          return {
+            type: 'battery',
+            label: labelOf(id),
+            bind: `${base}.capacity.stateOfCharge`,
+            voltage_bind: `${base}.voltage`,
+            current_bind: `${base}.current`,
+            time_bind: `${base}.capacity.timeRemaining`
+          }
+        }),
+        node
+      )
+    }
+    case 'widget-zones-state-panel': {
+      // a light per path, lit by the notification its zones raise
+      const list = Array.isArray(paths) ? paths.filter(isObj) : []
+      const ctrls = Array.isArray(cfg.multiChildCtrls)
+        ? cfg.multiChildCtrls.filter(isObj)
+        : []
+      if (!can('lamp')) return none('the display has no lamp')
+      const made: Part[] = []
+      for (const c of ctrls) {
+        const p = list.find((x) => x.pathID === c.pathID)
+        const path = p ? kipPath(p.path) : null
+        if (!path) continue
+        const label =
+          typeof c.ctrlLabel === 'string' && c.ctrlLabel
+            ? c.ctrlLabel
+            : labelOf(path)
+        made.push({
+          type: 'lamp',
+          label,
+          bind: path.startsWith('notifications.')
+            ? path
+            : `notifications.${path}`,
+          active: 'alarm'
+        })
+      }
+      return made.length > 0
+        ? spread(title, made, node)
+        : none('zones panel with no paths')
+    }
+    default:
+      return none(
+        KIP_NAMES[sel]
+          ? `${KIP_NAMES[sel]} has no widget here`
+          : `unknown widget "${sel || '?'}"`
+      )
+  }
+}
+
+function slug(s: string): string {
+  return (
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'w'
+  )
+}
+
+const PAD = 4
+
+export function importKip(
+  json: unknown,
+  opts: KipImportOptions
+): KipImportResult {
+  const { source, si, list } = dashboardsOf(json)
+  const can = (k: WidgetKind): boolean => opts.kinds.has(k)
+  const screens: Screen[] = []
+  const skipped: KipSkip[] = []
+  const ids = new Set<string>()
+  const pageIds = new Set<string>()
+  const fresh = (base: string, taken: Set<string>): string => {
+    const b = slug(base)
+    let id = b
+    for (let n = 2; taken.has(id); n++) id = `${b}_${n}`
+    taken.add(id)
+    return id
+  }
+  const W = opts.pageW
+  const H = opts.pageH
+  for (const d of list) {
+    const widgets: Widget[] = []
+    for (const leaf of leaves(d.nodes, WHOLE, KIP_GRID, KIP_GRID)) {
+      const r = convert(leaf.node, si, can)
+      if (r.reason !== undefined) {
+        skipped.push({ dashboard: d.name, widget: r.name, reason: r.reason })
+        continue
+      }
+      for (const { part, cell } of r.parts) {
+        const b = leaf.box
+        const x0 = (b.x + b.w * cell.x) * W
+        const y0 = (b.y + b.h * cell.y) * H
+        const x1 = (b.x + b.w * (cell.x + cell.w)) * W
+        const y1 = (b.y + b.h * (cell.y + cell.h)) * H
+        const x = Math.round(x0 + PAD)
+        const y = Math.round(y0 + PAD)
+        widgets.push({
+          ...part,
+          id: fresh(part.label ?? part.type, ids),
+          x,
+          y,
+          w: Math.max(8, Math.round(x1 - PAD) - x),
+          h: Math.max(8, Math.round(y1 - PAD) - y)
+        } as unknown as Widget)
+      }
+    }
+    if (widgets.length === 0) continue
+    screens.push({
+      id: fresh(d.name, pageIds),
+      title: d.name.slice(0, 24),
+      widgets
+    })
+  }
+  return { source, screens, skipped }
+}

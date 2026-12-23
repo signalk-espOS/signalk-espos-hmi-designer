@@ -1,0 +1,342 @@
+import { describe, it, expect } from 'vitest'
+import { importKip, isKipConfig, kipPath, KipError } from '../webapp/src/kip'
+import type { WidgetCommon, WidgetKind } from '../webapp/src/schema'
+
+const KINDS: ReadonlySet<WidgetKind> = new Set<WidgetKind>([
+  'value',
+  'label',
+  'toggle',
+  'arc',
+  'bar',
+  'slider',
+  'button',
+  'lamp',
+  'wind',
+  'compass',
+  'heel',
+  'battery',
+  'trend',
+  'chart'
+])
+
+const opts = { pageW: 1000, pageH: 480, kinds: KINDS }
+
+// A KIP widget node: a place on the 24 × 24 grid and its config.
+const node = (
+  selector: string,
+  config: Record<string, unknown>,
+  at: { x: number; y: number; w: number; h: number } = {
+    x: 0,
+    y: 0,
+    w: 12,
+    h: 12
+  }
+) => ({
+  ...at,
+  selector,
+  input: { widgetProperties: { type: selector, uuid: 'u', config } }
+})
+
+const numeric = (path: string, convertUnitTo: string, extra = {}) =>
+  node('widget-numeric', {
+    displayName: '',
+    paths: { numericPath: { path, convertUnitTo } },
+    numDecimal: 1,
+    ...extra
+  })
+
+const kip = (configVersion: number, configuration: unknown[]) => ({
+  app: { configVersion },
+  dashboards: [{ name: 'Helm', configuration }]
+})
+
+type W = WidgetCommon & Record<string, unknown>
+const widgets = (r: ReturnType<typeof importKip>): W[] =>
+  r.screens.flatMap((s) => s.widgets as W[])
+
+describe('isKipConfig', () => {
+  it('tells a KIP file from a layout', () => {
+    expect(isKipConfig(kip(12, []))).toBe(true)
+    expect(isKipConfig({ name: 'x', configuration: [] })).toBe(true)
+    expect(isKipConfig([{ selector: 'widget-numeric' }])).toBe(true)
+    expect(isKipConfig({ schema: 1, name: 'x', screens: [] })).toBe(false)
+    expect(isKipConfig(null)).toBe(false)
+  })
+})
+
+describe('kipPath', () => {
+  it('keeps the vessel’s own paths only', () => {
+    expect(kipPath('self.navigation.speedOverGround')).toBe(
+      'navigation.speedOverGround'
+    )
+    expect(kipPath('vessels.self.environment.depth.belowKeel')).toBe(
+      'environment.depth.belowKeel'
+    )
+    expect(kipPath('navigation.attitude#/roll')).toBe(
+      'navigation.attitude.roll'
+    )
+    expect(kipPath('vessels.urn:mrn:imo:mmsi:1.navigation.position')).toBeNull()
+    expect(kipPath('')).toBeNull()
+    expect(kipPath(7)).toBeNull()
+  })
+})
+
+describe('importKip', () => {
+  it('makes a screen per dashboard and places widgets as KIP had them', () => {
+    const r = importKip(
+      {
+        app: { configVersion: 12 },
+        dashboards: [
+          {
+            name: 'Sailing',
+            configuration: [numeric('self.navigation.speedOverGround', 'knots')]
+          },
+          { name: 'Empty', configuration: [] },
+          {
+            name: 'Boat',
+            configuration: [
+              {
+                ...numeric('self.environment.depth.belowKeel', 'm'),
+                x: 12,
+                y: 12,
+                w: 12,
+                h: 12
+              }
+            ]
+          }
+        ]
+      },
+      opts
+    )
+    expect(r.source).toBe('KIP')
+    expect(r.screens.map((s) => s.title)).toEqual(['Sailing', 'Boat'])
+    const [a] = r.screens[0]?.widgets ?? []
+    expect(a).toMatchObject({ x: 4, y: 4, w: 492, h: 232 })
+    const [b] = r.screens[1]?.widgets ?? []
+    expect(b).toMatchObject({ x: 504, y: 244, w: 492, h: 232 })
+  })
+
+  it('shows a reading in the unit KIP showed it in', () => {
+    const ws = widgets(
+      importKip(
+        kip(12, [
+          numeric('self.navigation.speedOverGround', 'knots'),
+          numeric('self.environment.outside.temperature', 'celsius', {
+            numDecimal: 0
+          })
+        ]),
+        opts
+      )
+    )
+    expect(ws[0]).toMatchObject({
+      type: 'value',
+      label: 'Speed over ground',
+      bind: 'navigation.speedOverGround',
+      display: { unit: 'kn', scale: 1.943844494, offset: 0, decimals: 1 }
+    })
+    expect(ws[1]?.display).toEqual({
+      unit: '°C',
+      scale: 1,
+      offset: -273.15,
+      decimals: 0
+    })
+  })
+
+  it('reads a gauge scale as shown in KIP and as SI in SKip 22', () => {
+    const gauge = node('widget-gauge-ng-radial', {
+      displayName: 'Boost',
+      paths: {
+        gaugePath: {
+          path: 'self.propulsion.main.boostPressure',
+          convertUnitTo: 'bar'
+        }
+      },
+      displayScale: { lower: 0, upper: 2 }
+    })
+    const kipArc = widgets(importKip(kip(12, [gauge]), opts))[0]
+    expect(kipArc).toMatchObject({
+      type: 'arc',
+      min: 0,
+      max: 2,
+      label: 'Boost'
+    })
+    const skipGauge = node('widget-gauge-ng-radial', {
+      displayName: 'Boost',
+      paths: {
+        gaugePath: {
+          path: 'self.propulsion.main.boostPressure',
+          convertUnitTo: 'bar'
+        }
+      },
+      displayScale: { lower: 0, upper: 200000 }
+    })
+    const r = importKip(kip(22, [skipGauge]), opts)
+    expect(r.source).toBe('SKip')
+    expect(widgets(r)[0]).toMatchObject({ type: 'arc', min: 0, max: 2 })
+  })
+
+  it('shows a gauge without a scale as a number', () => {
+    const ws = widgets(
+      importKip(
+        kip(12, [
+          node('widget-simple-linear', {
+            paths: {
+              gaugePath: {
+                path: 'self.tanks.fuel.0.currentLevel',
+                convertUnitTo: 'percent'
+              }
+            }
+          })
+        ]),
+        opts
+      )
+    )
+    expect(ws[0]).toMatchObject({
+      type: 'value',
+      display: { unit: '%', scale: 100 }
+    })
+  })
+
+  it('splits a switch panel into toggles, buttons and lights', () => {
+    const panel = node(
+      'widget-boolean-switch',
+      {
+        paths: [
+          { pathID: 'a', path: 'self.electrical.switches.nav.state' },
+          { pathID: 'b', path: 'self.electrical.switches.horn.state' },
+          { pathID: 'c', path: 'self.electrical.switches.bilge.state' }
+        ],
+        multiChildCtrls: [
+          { pathID: 'a', ctrlLabel: 'Nav', type: '1' },
+          { pathID: 'b', ctrlLabel: 'Horn', type: '2', isNumeric: true },
+          { pathID: 'c', ctrlLabel: 'Bilge', type: '3' }
+        ]
+      },
+      { x: 0, y: 0, w: 6, h: 12 }
+    )
+    const ws = widgets(importKip(kip(12, [panel]), opts))
+    expect(ws.map((w) => [w.type, w.label])).toEqual([
+      ['toggle', 'Nav'],
+      ['button', 'Horn'],
+      ['lamp', 'Bilge']
+    ])
+    expect(ws[1]).toMatchObject({ press_value: 1, release_value: 0 })
+    // stacked in the panel's own box
+    expect(ws[0]?.y).toBeLessThan(ws[1]?.y ?? 0)
+    expect(ws.every((w) => w.x === 4)).toBe(true)
+  })
+
+  it('maps instruments and names what it leaves out', () => {
+    const r = importKip(
+      kip(12, [
+        node('widget-wind-steer', {
+          paths: {
+            appWindAngle: { path: 'self.environment.wind.angleApparent' }
+          }
+        }),
+        node('widget-gauge-ng-compass', {
+          paths: {
+            gaugePath: {
+              path: 'self.navigation.headingTrue',
+              convertUnitTo: 'deg'
+            }
+          }
+        }),
+        node('widget-ais-radar', { displayName: 'AIS' }),
+        node('widget-numeric', {
+          paths: { numericPath: { path: 'vessels.urn:x.navigation.log' } }
+        }),
+        node('widget-mystery', {})
+      ]),
+      opts
+    )
+    expect(widgets(r).map((w) => w.type)).toEqual(['wind', 'compass'])
+    expect(widgets(r)[1]).toMatchObject({ heading_ref: 'true' })
+    expect(r.skipped).toEqual([
+      {
+        dashboard: 'Helm',
+        widget: 'AIS',
+        reason: 'an AIS radar has no widget here'
+      },
+      {
+        dashboard: 'Helm',
+        widget: 'widget-numeric',
+        reason: 'path "vessels.urn:x.navigation.log" is not this vessel\'s'
+      },
+      {
+        dashboard: 'Helm',
+        widget: 'widget-mystery',
+        reason: 'unknown widget "widget-mystery"'
+      }
+    ])
+  })
+
+  it('leaves out kinds the display lacks', () => {
+    const r = importKip(
+      kip(12, [
+        node('widget-wind-steer', {}),
+        numeric('self.navigation.speedOverGround', 'knots')
+      ]),
+      { ...opts, kinds: new Set<WidgetKind>(['value']) }
+    )
+    expect(widgets(r).map((w) => w.type)).toEqual(['value'])
+    expect(r.skipped[0]?.reason).toBe('the display has no wind instrument')
+  })
+
+  it('opens groups and gives battery monitors one battery each', () => {
+    const group = {
+      x: 0,
+      y: 0,
+      w: 24,
+      h: 12,
+      subGridOpts: {
+        children: [
+          {
+            ...node('widget-bms', {
+              displayName: 'Bank',
+              bms: {
+                trackedDevices: [
+                  { id: 'house' },
+                  { id: 'starter' },
+                  { id: 'bad id' }
+                ]
+              }
+            }),
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 12
+          },
+          { ...numeric('self.navigation.log', 'nm'), x: 12, y: 0, w: 12, h: 12 }
+        ]
+      }
+    }
+    const ws = widgets(importKip(kip(12, [group]), opts))
+    expect(ws.map((w) => w.type)).toEqual(['battery', 'battery', 'value'])
+    expect(ws[0]).toMatchObject({
+      bind: 'electrical.batteries.house.capacity.stateOfCharge',
+      voltage_bind: 'electrical.batteries.house.voltage'
+    })
+    expect(ws[2]?.x).toBe(504)
+  })
+
+  it('gives every widget its own id', () => {
+    const ws = widgets(
+      importKip(
+        kip(12, [
+          numeric('self.navigation.speedOverGround', 'knots'),
+          numeric('self.navigation.speedOverGround', 'knots')
+        ]),
+        opts
+      )
+    )
+    expect(new Set(ws.map((w) => w.id)).size).toBe(2)
+  })
+
+  it('refuses files that are not KIP dashboards', () => {
+    expect(() => importKip({ foo: 1 }, opts)).toThrow(KipError)
+    expect(() => importKip({ widget: {}, layout: {} }, opts)).toThrow(
+      /older than version 11/
+    )
+  })
+})

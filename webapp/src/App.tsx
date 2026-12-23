@@ -104,6 +104,7 @@ import {
   type PushResult
 } from './api'
 import { generateMetaPaths, generateScreens } from './generate'
+import { importKip, isKipConfig } from './kip'
 import type {
   Layout,
   Screen,
@@ -1831,7 +1832,35 @@ export function App(): React.JSX.Element {
     setFileMsg(null)
     try {
       const text = await file.text()
-      const parsed = JSON.parse(text) as Layout
+      const json: unknown = JSON.parse(text)
+      if (isKipConfig(json)) {
+        const r = importKip(json, {
+          pageW: displayW,
+          pageH: fixedStripPageH,
+          kinds: new Set(availableKinds)
+        })
+        if (r.screens.length === 0)
+          throw new Error(
+            `no widget of this ${r.source} file has a match here` +
+              (r.skipped[0]
+                ? ` (${r.skipped[0].widget}: ${r.skipped[0].reason})`
+                : '')
+          )
+        adoptLayout({ ...layoutDoc, screens: r.screens })
+        const count = r.screens.reduce((n, sc) => n + sc.widgets.length, 0)
+        const left = r.skipped
+          .slice(0, 4)
+          .map((k) => `${k.widget} (${k.reason})`)
+          .join(', ')
+        setFileMsg(
+          `imported ${r.screens.length} ${r.source} dashboards with ${count} widgets from ${file.name}` +
+            (r.skipped.length > 0
+              ? `; left out ${r.skipped.length}: ${left}${r.skipped.length > 4 ? '…' : ''}`
+              : '')
+        )
+        return
+      }
+      const parsed = json as Layout
       if (parsed.schema !== 1 || !Array.isArray(parsed.screens)) {
         throw new Error('not a valid layout (schema 1 with screens[])')
       }
@@ -2556,7 +2585,7 @@ export function App(): React.JSX.Element {
               }}
             >
               {UI_ICONS.upload}
-              Import file
+              Import file or KIP
             </button>
             <button
               type="button"
