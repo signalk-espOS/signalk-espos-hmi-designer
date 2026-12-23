@@ -1978,7 +1978,9 @@ export function App(): React.JSX.Element {
     }
     const nested = layoutDoc.screens.flatMap((s) =>
       s.widgets.flatMap((w) =>
-        bindsOf(w)
+        // A position reads the fields of its bind's object, so the bind
+        // itself must be a leaf the panel can subscribe to.
+        [...bindsOf(w), ...(w.type === 'position' && w.bind ? [w.bind] : [])]
           .filter((b) => isNestedBind(b, known))
           .map((b) => `${w.id}: ${b}`)
       )
@@ -2033,6 +2035,10 @@ export function App(): React.JSX.Element {
       return
     }
     const payload = layoutWithoutUnadvertisedHistory(withVoice, targetHello)
+    // A panel that does not report stale_s would ignore it; leave it out
+    // of what it gets, but keep it in the saved layout.
+    if (payload.stale_s !== undefined && !targetHello?.display?.stale_s)
+      delete payload.stale_s
     try {
       const r = await pushLayout(deviceUrl, payload)
       setPushResult(r)
@@ -2571,7 +2577,9 @@ export function App(): React.JSX.Element {
               {UI_ICONS.palette}
               Panel theme and colors
             </button>
-            {hello?.display?.idle_timeout && (
+            {(hello?.display?.idle_timeout ||
+              hello?.display?.stale_s ||
+              staleSec !== undefined) && (
               <button
                 type="button"
                 className="pop-item"
@@ -2581,7 +2589,7 @@ export function App(): React.JSX.Element {
                 }}
               >
                 {UI_ICONS.display}
-                Display power save
+                Display power save and values
               </button>
             )}
             {hello?.voice_config && (
@@ -3096,60 +3104,65 @@ export function App(): React.JSX.Element {
         >
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3>Display</h3>
-            <p className="muted small">
-              Backlight power save. After the chosen idle interval the panel
-              dims to the chosen brightness. Any touch, incoming notification (≥
-              min state), or a fresh layout push wakes it and re-arms the timer.
-            </p>
-            <label>
-              idle timeout
-              <select
-                value={displayConfig?.idle_timeout_sec ?? 0}
-                onChange={(e) => {
-                  const sec = parseInt(e.target.value, 10)
-                  if (sec === 0) {
-                    setDisplayConfig(undefined)
-                  } else {
-                    setDisplayConfig({
-                      idle_timeout_sec: sec,
-                      idle_dim_pct: displayConfig?.idle_dim_pct ?? 0
-                    })
-                  }
-                }}
-              >
-                {IDLE_TIMEOUT_PRESETS.map((p) => (
-                  <option key={p.value} value={p.value}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              idle brightness
-              <select
-                value={displayConfig?.idle_dim_pct ?? 0}
-                disabled={!displayConfig?.idle_timeout_sec}
-                onChange={(e) => {
-                  const pct = parseInt(e.target.value, 10)
-                  setDisplayConfig({
-                    idle_timeout_sec: displayConfig?.idle_timeout_sec ?? 0,
-                    idle_dim_pct: pct
-                  })
-                }}
-              >
-                {IDLE_DIM_PRESETS.map((p) => (
-                  <option key={p.value} value={p.value}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="muted small">
-              While dimmed the device shows a "TAP TO WAKE" overlay that
-              consumes the first wake-tap, so no toggle or button underneath
-              fires by accident. Tap-wake works at every brightness level —
-              including 0% (fully off).
-            </p>
+            {(hello?.display?.idle_timeout || displayConfig) && (
+              <>
+                <p className="muted small">
+                  Backlight power save. After the chosen idle interval the panel
+                  dims to the chosen brightness. Any touch, incoming
+                  notification (≥ min state), or a fresh layout push wakes it
+                  and re-arms the timer.
+                </p>
+                <label>
+                  idle timeout
+                  <select
+                    value={displayConfig?.idle_timeout_sec ?? 0}
+                    onChange={(e) => {
+                      const sec = parseInt(e.target.value, 10)
+                      if (sec === 0) {
+                        setDisplayConfig(undefined)
+                      } else {
+                        setDisplayConfig({
+                          idle_timeout_sec: sec,
+                          idle_dim_pct: displayConfig?.idle_dim_pct ?? 0
+                        })
+                      }
+                    }}
+                  >
+                    {IDLE_TIMEOUT_PRESETS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  idle brightness
+                  <select
+                    value={displayConfig?.idle_dim_pct ?? 0}
+                    disabled={!displayConfig?.idle_timeout_sec}
+                    onChange={(e) => {
+                      const pct = parseInt(e.target.value, 10)
+                      setDisplayConfig({
+                        idle_timeout_sec: displayConfig?.idle_timeout_sec ?? 0,
+                        idle_dim_pct: pct
+                      })
+                    }}
+                  >
+                    {IDLE_DIM_PRESETS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="muted small">
+                  While dimmed the device shows a "TAP TO WAKE" overlay that
+                  consumes the first wake-tap, so no toggle or button underneath
+                  fires by accident. Tap-wake works at every brightness level —
+                  including 0% (fully off).
+                </p>
+              </>
+            )}
             <label>
               values that stop
               <select
