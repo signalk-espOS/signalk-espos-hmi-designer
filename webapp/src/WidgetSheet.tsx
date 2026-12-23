@@ -4,12 +4,14 @@ import { NumberField, OptionalNumberField } from './NumberField'
 import { PathPicker } from './PathPicker'
 import type { PathInfo } from './pathSearch'
 import {
+  SELECT_MAX_OPTIONS,
   TANK_FLUIDS,
   type AutopilotMode,
   type CompassMarker,
   type TapeMarker,
   type FontSizeOption,
   type LampActive,
+  type SelectOption,
   type TankFluid,
   type Widget,
   type WidgetKind
@@ -20,6 +22,7 @@ import {
   fixedSourcesOf,
   PANEL_LOCAL_KINDS,
   BIND_WRITING_KINDS,
+  NO_DATA_KINDS,
   SAIL_KINDS,
   siblingBinds,
   tankHasCapacity,
@@ -39,7 +42,29 @@ const TABS: ReadonlyArray<{ id: SheetTab; label: string }> = [
 /** Whether a kind has anything for the Data tab; the sheet opens there
  *  when it does. */
 export function kindHasData(kind: WidgetKind): boolean {
+  if (NO_DATA_KINDS.has(kind)) return false
   return !PANEL_LOCAL_KINDS.has(kind) || kind === 'stream'
+}
+
+type OptionType = 'text' | 'number' | 'bool'
+
+const optionType = (o: SelectOption): OptionType =>
+  typeof o.value === 'number'
+    ? 'number'
+    : typeof o.value === 'boolean'
+      ? 'bool'
+      : 'text'
+
+/** The value an option takes when its type changes, kept where it can. */
+function retype(o: SelectOption, t: OptionType): SelectOption {
+  const v = o.value
+  if (t === 'number') {
+    const n = typeof v === 'number' ? v : Number(v)
+    return { ...o, value: Number.isFinite(n) ? n : 0 }
+  }
+  if (t === 'bool')
+    return { ...o, value: v === true || v === 'true' || v === 1 }
+  return { ...o, value: String(v) }
 }
 
 const LAMP_STATES: readonly LampActive[] = [
@@ -193,7 +218,9 @@ export function WidgetSheet(props: {
           <>
             {!kindHasData(selected.type) && (
               <p className="muted">
-                This widget drives the panel itself and reads no Signal K data.
+                {NO_DATA_KINDS.has(selected.type)
+                  ? 'This widget runs on the display alone and reads no Signal K data.'
+                  : 'This widget drives the panel itself and reads no Signal K data.'}
               </p>
             )}
             {/* The voice widgets are panel-local: the device ignores a
@@ -201,6 +228,7 @@ export function WidgetSheet(props: {
                 path that silently does nothing. */}
             {selected.type !== 'stream' &&
               !PANEL_LOCAL_KINDS.has(selected.type) &&
+              !NO_DATA_KINDS.has(selected.type) &&
               !SAIL_KINDS.has(selected.type) &&
               selected.type !== 'bargroup' && (
                 <div className="field">
@@ -386,6 +414,110 @@ export function WidgetSheet(props: {
                 )
               return null
             })()}
+            {selected.type === 'position' && (
+              <p className="muted small">
+                A position path, an object of latitude and longitude. Empty is
+                the boat&apos;s own, navigation.position;
+                navigation.course.nextPoint.position shows the waypoint.
+              </p>
+            )}
+            {selected.type === 'alert' && (
+              <p className="muted small">
+                A notifications.* path, such as notifications.bilge. The tile
+                shows its state and message; the alert overlay still raises it.
+              </p>
+            )}
+            {selected.type === 'select' && (
+              <div className="field">
+                <span className="field-label">Options</span>
+                <p className="muted small">
+                  One button per value; the button matching the path&apos;s
+                  value lights, a tap PUTs its value with its type.
+                </p>
+                {selected.options.map((o, i) => {
+                  const set = (next: SelectOption): void => {
+                    const options = selected.options.slice()
+                    options[i] = next
+                    updateWidget(selected.id, { options })
+                  }
+                  const t = optionType(o)
+                  return (
+                    <div className="option-row" key={i}>
+                      <input
+                        aria-label={`option ${i + 1} label`}
+                        value={o.label ?? ''}
+                        placeholder={String(o.value)}
+                        onChange={(e) =>
+                          set({ ...o, label: e.target.value || undefined })
+                        }
+                      />
+                      {t === 'bool' ? (
+                        <select
+                          aria-label={`option ${i + 1} value`}
+                          value={o.value === true ? 'true' : 'false'}
+                          onChange={(e) =>
+                            set({ ...o, value: e.target.value === 'true' })
+                          }
+                        >
+                          <option value="true">true</option>
+                          <option value="false">false</option>
+                        </select>
+                      ) : t === 'number' ? (
+                        <NumberField
+                          value={typeof o.value === 'number' ? o.value : 0}
+                          onChange={(n) => set({ ...o, value: n })}
+                        />
+                      ) : (
+                        <input
+                          aria-label={`option ${i + 1} value`}
+                          value={String(o.value)}
+                          onChange={(e) => set({ ...o, value: e.target.value })}
+                        />
+                      )}
+                      <select
+                        aria-label={`option ${i + 1} type`}
+                        value={t}
+                        onChange={(e) =>
+                          set(retype(o, e.target.value as OptionType))
+                        }
+                      >
+                        <option value="text">text</option>
+                        <option value="number">number</option>
+                        <option value="bool">on/off</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={selected.options.length <= 2}
+                        title="Remove this option"
+                        onClick={() =>
+                          updateWidget(selected.id, {
+                            options: selected.options.filter((_, j) => j !== i)
+                          })
+                        }
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )
+                })}
+                <button
+                  type="button"
+                  disabled={selected.options.length >= SELECT_MAX_OPTIONS}
+                  onClick={() => {
+                    const last = selected.options[selected.options.length - 1]
+                    const value: SelectOption['value'] =
+                      last && typeof last.value === 'number'
+                        ? last.value + 1
+                        : ''
+                    updateWidget(selected.id, {
+                      options: [...selected.options, { value }]
+                    })
+                  }}
+                >
+                  add option
+                </button>
+              </div>
+            )}
             {SAIL_KINDS.has(selected.type) && (
               <div className="field">
                 <span className="field-label">Signal K paths</span>
@@ -1210,6 +1342,98 @@ export function WidgetSheet(props: {
                   }}
                 />
               </label>
+            )}
+            {selected.type === 'position' && (
+              <label>
+                format
+                <select
+                  value={selected.format ?? 'dm'}
+                  onChange={(e) => {
+                    const f = e.target.value as 'dm' | 'dms' | 'dd'
+                    updateWidget(selected.id, {
+                      format: f === 'dm' ? undefined : f
+                    })
+                  }}
+                >
+                  <option value="dm">54°19.123&apos;N</option>
+                  <option value="dms">54°19&apos;07.4&quot;N</option>
+                  <option value="dd">54.31872°N</option>
+                </select>
+              </label>
+            )}
+            {selected.type === 'clock' && (
+              <>
+                <label>
+                  format
+                  <select
+                    value={selected.format ?? 'hm'}
+                    onChange={(e) => {
+                      const f = e.target.value as
+                        'hm' | 'hms' | 'date' | 'datetime'
+                      updateWidget(selected.id, {
+                        format: f === 'hm' ? undefined : f
+                      })
+                    }}
+                  >
+                    <option value="hm">14:05</option>
+                    <option value="hms">14:05:09</option>
+                    <option value="date">2026-12-23</option>
+                    <option value="datetime">time and date</option>
+                  </select>
+                </label>
+                <label>
+                  UTC
+                  <input
+                    type="checkbox"
+                    checked={selected.utc === true}
+                    onChange={(e) =>
+                      updateWidget(selected.id, {
+                        utc: e.target.checked || undefined
+                      })
+                    }
+                  />
+                </label>
+                <p className="muted small">
+                  Local time is the display&apos;s own time zone: the
+                  panel&apos;s setting, or the browser&apos;s.
+                </p>
+              </>
+            )}
+            {selected.type === 'horizon' && (
+              <label>
+                pitch to the edge (°)
+                <NumberField
+                  value={selected.pitch_range ?? 20}
+                  min={5}
+                  onChange={(n) => {
+                    const deg = Math.min(Math.max(Math.round(n), 5), 45)
+                    updateWidget(selected.id, {
+                      pitch_range: deg === 20 ? undefined : deg
+                    })
+                  }}
+                />
+              </label>
+            )}
+            {selected.type === 'timer' && (
+              <>
+                <label>
+                  minutes
+                  <NumberField
+                    value={selected.minutes ?? 5}
+                    min={1}
+                    onChange={(n) => {
+                      const m = Math.min(Math.max(Math.round(n), 1), 60)
+                      updateWidget(selected.id, {
+                        minutes: m === 5 ? undefined : m
+                      })
+                    }}
+                  />
+                </label>
+                <p className="muted small">
+                  Start, Pause, Sync to the nearest minute and Reset. The count
+                  runs on the display and counts up after zero.
+                </p>
+              </>
             )}
             {selected.type === 'rudder' && (
               <label>

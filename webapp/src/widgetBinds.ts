@@ -6,7 +6,9 @@ import type { TankWidget, Widget, WidgetKind } from './schema'
  *  value path. */
 export function bindsOf(w: Widget): string[] {
   const out: string[] = []
-  if ('bind' in w && w.bind) {
+  // A position's bind is an object, read as its fields (fixedSourcesOf);
+  // an alert's is a notification, which binds no value.
+  if ('bind' in w && w.bind && w.type !== 'position' && w.type !== 'alert') {
     if (!(w.type === 'lamp' && w.bind.startsWith('notifications.')))
       out.push(w.bind)
   }
@@ -85,7 +87,8 @@ export function siblingBinds(
 export const BIND_WRITING_KINDS = new Set<WidgetKind>([
   'toggle',
   'button',
-  'slider'
+  'slider',
+  'select'
 ])
 
 /** Kinds that drive the panel itself and never take a SignalK bind. */
@@ -107,8 +110,13 @@ export const SAIL_KINDS = new Set<WidgetKind>([
   'rudder',
   'autopilot',
   'heading_tape',
-  'chart'
+  'chart',
+  'horizon'
 ])
+
+/** Kinds that read nothing from Signal K: the display's own clock and
+ *  race timer. */
+export const NO_DATA_KINDS = new Set<WidgetKind>(['clock', 'timer'])
 
 /** One path a sailing widget reads. `bind` is what the designer
  *  subscribes to (a field of an object value is written as an extended
@@ -222,11 +230,20 @@ export function fixedSourcesOf(w: Widget): FixedSource[] {
       return out
     }
     case 'heel':
+    case 'horizon':
       return ['roll', 'pitch'].map((f) => ({
         bind: `navigation.attitude.${f}`,
         key: `navigation.attitude#${f}`,
         units: 'rad'
       }))
+    case 'position': {
+      const p = w.bind || 'navigation.position'
+      return ['latitude', 'longitude'].map((f) => ({
+        bind: `${p}.${f}`,
+        key: `${p}#${f}`,
+        units: 'deg'
+      }))
+    }
     case 'performance':
       return [
         plain('navigation.speedThroughWater'),

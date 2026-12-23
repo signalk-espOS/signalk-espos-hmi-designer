@@ -58,6 +58,7 @@ import {
   DEFAULT_TAB_STRIP_HEIGHT,
   effectiveVoice,
   IDLE_DIM_PRESETS,
+  STALE_PRESETS,
   MIC_KINDS,
   IDLE_TIMEOUT_PRESETS,
   MIN_DEVICE_FIRMWARE,
@@ -301,6 +302,28 @@ function defaultWidget(
     // Big enough for a few tiles around the boat and the zoom buttons.
     case 'chart':
       return { ...base, type: 'chart', w: 480, h: 360, label: '' }
+    case 'position':
+      return { ...base, type: 'position', w: 240, h: 110, label: 'Position' }
+    case 'clock':
+      return { ...base, type: 'clock', w: 160, h: 90, label: '' }
+    case 'horizon':
+      return { ...base, type: 'horizon', w: 240, h: 240, label: '' }
+    case 'select':
+      return {
+        ...base,
+        type: 'select',
+        w: 320,
+        h: 80,
+        bind: '',
+        options: [
+          { label: 'Off', value: 'off' },
+          { label: 'On', value: 'on' }
+        ]
+      }
+    case 'timer':
+      return { ...base, type: 'timer', w: 280, h: 170, label: 'Start' }
+    case 'alert':
+      return { ...base, type: 'alert', w: 220, h: 110, bind: '' }
     // The four voice widgets are panel-local: no bind, no SignalK. Sized like
     // the switch tiles they resemble; the device supplies its own caption
     // (TALK / SPEAKER / MIC / VOLUME) when label is empty.
@@ -625,6 +648,7 @@ export function App(): React.JSX.Element {
     Layout['display'] | undefined
   >(undefined)
   const [showDisplayModal, setShowDisplayModal] = useState<boolean>(false)
+  const [staleSec, setStaleSec] = useState<number | undefined>(undefined)
   const [voiceConfig, setVoiceConfig] = useState<Layout['voice'] | undefined>(
     undefined
   )
@@ -832,6 +856,7 @@ export function App(): React.JSX.Element {
       ...(displayConfig ? { display: displayConfig } : {}),
       ...(themeConfig ? { theme: themeConfig } : {}),
       ...(voiceConfig ? { voice: voiceConfig } : {}),
+      ...(staleSec ? { stale_s: staleSec } : {}),
       screens
     }),
     [
@@ -842,7 +867,8 @@ export function App(): React.JSX.Element {
       notifConfig,
       displayConfig,
       themeConfig,
-      voiceConfig
+      voiceConfig,
+      staleSec
     ]
   )
   const layoutVoice = useMemo(() => effectiveVoice(layoutDoc), [layoutDoc])
@@ -976,6 +1002,7 @@ export function App(): React.JSX.Element {
         s.widgets.some(
           (w) =>
             w.type === 'notifications' ||
+            w.type === 'alert' ||
             (w.type === 'lamp' && w.bind.startsWith('notifications.'))
         )
       ),
@@ -1757,6 +1784,9 @@ export function App(): React.JSX.Element {
     setDisplayConfig(l.display)
     setThemeConfig(l.theme)
     setVoiceConfig(l.voice)
+    setStaleSec(
+      typeof l.stale_s === 'number' && l.stale_s > 0 ? l.stale_s : undefined
+    )
     hydrateLayoutMeta(l, paths)
   }
   // Expose adoptLayout to the boot-restore effect via the ref. The
@@ -2052,7 +2082,13 @@ export function App(): React.JSX.Element {
         'rudder',
         'autopilot',
         'heading_tape',
-        'chart'
+        'chart',
+        'position',
+        'clock',
+        'horizon',
+        'select',
+        'timer',
+        'alert'
       ]
     return Object.keys(hello.widgets).filter(
       (k): k is WidgetKind =>
@@ -2083,7 +2119,13 @@ export function App(): React.JSX.Element {
         k === 'rudder' ||
         k === 'autopilot' ||
         k === 'heading_tape' ||
-        k === 'chart'
+        k === 'chart' ||
+        k === 'position' ||
+        k === 'clock' ||
+        k === 'horizon' ||
+        k === 'select' ||
+        k === 'timer' ||
+        k === 'alert'
     )
   }, [hello])
 
@@ -3107,6 +3149,36 @@ export function App(): React.JSX.Element {
               consumes the first wake-tap, so no toggle or button underneath
               fires by accident. Tap-wake works at every brightness level —
               including 0% (fully off).
+            </p>
+            <label>
+              values that stop
+              <select
+                value={staleSec ?? 0}
+                disabled={!hello?.display?.stale_s && !staleSec}
+                onChange={(e) => {
+                  const sec = parseInt(e.target.value, 10)
+                  setStaleSec(sec > 0 ? sec : undefined)
+                }}
+              >
+                {STALE_PRESETS.some(
+                  (p) => p.value === (staleSec ?? 0)
+                ) ? null : (
+                  <option value={staleSec}>{staleSec} s</option>
+                )}
+                {STALE_PRESETS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="muted small">
+              {hello?.display?.stale_s
+                ? 'A number with no update for this long shows a dash instead ' +
+                  'of its last value. Paths whose Signal K meta says ' +
+                  'updateContract "event" or a timeout keep their own rule.'
+                : 'Needs a panel that reports stale_s in /hello; older ' +
+                  'firmware ignores the setting.'}
             </p>
             <div className="modal-actions">
               <button onClick={() => setShowDisplayModal(false)}>done</button>
