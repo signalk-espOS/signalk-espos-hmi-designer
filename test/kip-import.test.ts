@@ -320,6 +320,40 @@ describe('importKip', () => {
     expect(ws[2]?.x).toBe(504)
   })
 
+  it('keeps a sliver of a box on a small page', () => {
+    const r = importKip(
+      kip(12, [
+        { ...numeric('self.navigation.log', 'nm'), x: 23, y: 23, w: 1, h: 1 }
+      ]),
+      { ...opts, pageW: 320, pageH: 200 }
+    )
+    const w = widgets(r)[0]
+    expect(w?.x).toBeGreaterThanOrEqual(0)
+    expect((w?.x ?? 0) + (w?.w ?? 0)).toBeLessThanOrEqual(320)
+    expect((w?.y ?? 0) + (w?.h ?? 0)).toBeLessThanOrEqual(200)
+  })
+
+  it('leaves out labels and numeric toggles the display cannot take', () => {
+    const panel = node('widget-boolean-switch', {
+      paths: [{ pathID: 'a', path: 'self.electrical.switches.nav.state' }],
+      multiChildCtrls: [
+        { pathID: 'a', ctrlLabel: 'Nav', type: '1', isNumeric: true }
+      ]
+    })
+    const r = importKip(
+      kip(12, [panel, node('widget-label', { displayName: 'Hi' })]),
+      {
+        ...opts,
+        kinds: new Set<WidgetKind>(['value', 'toggle'])
+      }
+    )
+    expect(r.screens).toEqual([])
+    expect(r.skipped.map((k) => k.reason)).toEqual([
+      'switch panel with no switch this display takes',
+      'the display has no label'
+    ])
+  })
+
   it('gives every widget its own id', () => {
     const ws = widgets(
       importKip(

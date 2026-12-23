@@ -380,6 +380,7 @@ function convert(
       const k = sel === 'widget-text' ? 'stringPath' : 'controlPath'
       const path = pathOf(k)
       if (!path) return missing(k)
+      if (!can('label')) return none('the display has no label')
       return one({
         type: 'label',
         label: name || labelOf(path),
@@ -388,6 +389,7 @@ function convert(
       })
     }
     case 'widget-label':
+      if (!can('label')) return none('the display has no label')
       return one({ type: 'label', label: name || 'Label', ...tint })
     case 'widget-gauge-ng-radial':
     case 'widget-gauge-steel':
@@ -512,10 +514,18 @@ function convert(
             press_value: on,
             release_value: off
           })
-        else if (t !== '2' && t !== '3' && can('toggle'))
+        // a toggle here always PUTs true or false, which a numeric
+        // switch may refuse
+        else if (
+          t !== '2' &&
+          t !== '3' &&
+          c.isNumeric !== true &&
+          can('toggle')
+        )
           made.push({ type: 'toggle', label, bind: path })
       }
-      if (made.length === 0) return none('switch panel with no paths')
+      if (made.length === 0)
+        return none('switch panel with no switch this display takes')
       const w = num(node.w) ?? 1
       const h = num(node.h) ?? 1
       const tall = h >= w
@@ -642,15 +652,24 @@ export function importKip(
         const y0 = (b.y + b.h * cell.y) * H
         const x1 = (b.x + b.w * (cell.x + cell.w)) * W
         const y1 = (b.y + b.h * (cell.y + cell.h)) * H
-        const x = Math.round(x0 + PAD)
-        const y = Math.round(y0 + PAD)
+        // A sliver of a box still gets 8 px, moved back onto the page.
+        const w = Math.min(
+          W,
+          Math.max(8, Math.round(x1 - PAD) - Math.round(x0 + PAD))
+        )
+        const h = Math.min(
+          H,
+          Math.max(8, Math.round(y1 - PAD) - Math.round(y0 + PAD))
+        )
+        const x = Math.max(0, Math.min(Math.round(x0 + PAD), W - w))
+        const y = Math.max(0, Math.min(Math.round(y0 + PAD), H - h))
         widgets.push({
           ...part,
           id: fresh(part.label ?? part.type, ids),
           x,
           y,
-          w: Math.max(8, Math.round(x1 - PAD) - x),
-          h: Math.max(8, Math.round(y1 - PAD) - y)
+          w,
+          h
         } as unknown as Widget)
       }
     }

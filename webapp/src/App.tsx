@@ -607,6 +607,9 @@ export function App(): React.JSX.Element {
   const [screens, setScreens] = useState<Screen[]>([
     { id: 'main', title: 'Main', widgets: [] }
   ])
+  // The screens of the last render, for work that outlives a render.
+  const screensRef = useRef(screens)
+  screensRef.current = screens
   const [activeIdx, setActiveIdx] = useState<number>(0)
   const [statusOverlay, setStatusOverlay] = useState<boolean>(true)
   const [tabStrip, setTabStrip] = useState<TabStripMode>('fixed')
@@ -1618,7 +1621,8 @@ export function App(): React.JSX.Element {
   const hydrateLayoutMeta = (
     l: Layout,
     knownPaths: readonly string[],
-    onlyExtended = false
+    onlyExtended = false,
+    fillUnits = true
   ): void => {
     const known = new Set(knownPaths)
     for (const scr of l.screens) {
@@ -1652,6 +1656,7 @@ export function App(): React.JSX.Element {
             // before the user set unitsPreferences in SK) have raw
             // values and no `display` block. Patch those in here
             // without overwriting user-edited fields.
+            if (!fillUnits) return
             const d = deriveDisplayDefaults(meta)
             if (!d) return
             setScreens((prev) =>
@@ -1735,7 +1740,10 @@ export function App(): React.JSX.Element {
   // Replaces the entire designer state (screens + statusOverlay) with
   // a loaded Layout. Also re-fetches zones for every bound path so
   // colors appear immediately.
-  const adoptLayout = (raw: Layout): void => {
+  // `keepUnits`: the layout's display blocks were written on purpose (an
+  // import, a generated layout), so the server's units must not fill in
+  // the fields that look like defaults.
+  const adoptLayout = (raw: Layout, keepUnits = false): void => {
     const l = migrateLayout(raw)
     setScreens(
       l.screens.length > 0
@@ -1760,7 +1768,7 @@ export function App(): React.JSX.Element {
     setDisplayConfig(l.display)
     setThemeConfig(l.theme)
     setVoiceConfig(l.voice)
-    hydrateLayoutMeta(l, paths)
+    hydrateLayoutMeta(l, paths, false, !keepUnits)
   }
   // Expose adoptLayout to the boot-restore effect via the ref. The
   // effect can't call adoptLayout directly because it's declared
@@ -1846,7 +1854,7 @@ export function App(): React.JSX.Element {
                 ? ` (${r.skipped[0].widget}: ${r.skipped[0].reason})`
                 : '')
           )
-        adoptLayout({ ...layoutDoc, screens: r.screens })
+        adoptLayout({ ...layoutDoc, screens: r.screens }, true)
         const count = r.screens.reduce((n, sc) => n + sc.widgets.length, 0)
         const left = r.skipped
           .slice(0, 4)
@@ -2135,6 +2143,7 @@ export function App(): React.JSX.Element {
   }
 
   const generateFromServer = async (): Promise<void> => {
+    const startScreens = screensRef.current
     setFileMsg('generate: reading units from the server…')
     const wanted = generateMetaPaths(pathInfo)
     const meta = new Map<string, PathMeta>()
@@ -2159,7 +2168,12 @@ export function App(): React.JSX.Element {
       setFileMsg('generate: none of the paths is one the generator knows')
       return
     }
-    adoptLayout({ ...layoutDoc, screens: made })
+    // A Clear, Load or Import while the units were read wins over this.
+    if (screensRef.current !== startScreens) {
+      setFileMsg('generate: dropped, the layout changed meanwhile')
+      return
+    }
+    adoptLayout({ ...layoutDoc, screens: made }, true)
     const count = made.reduce((n, s) => n + s.widgets.length, 0)
     setFileMsg(
       `generated ${made.length} pages with ${count} widgets` +
