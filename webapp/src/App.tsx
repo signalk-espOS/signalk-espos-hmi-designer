@@ -607,9 +607,6 @@ export function App(): React.JSX.Element {
   const [screens, setScreens] = useState<Screen[]>([
     { id: 'main', title: 'Main', widgets: [] }
   ])
-  // The screens of the last render, for work that outlives a render.
-  const screensRef = useRef(screens)
-  screensRef.current = screens
   const [activeIdx, setActiveIdx] = useState<number>(0)
   const [statusOverlay, setStatusOverlay] = useState<boolean>(true)
   const [tabStrip, setTabStrip] = useState<TabStripMode>('fixed')
@@ -851,6 +848,9 @@ export function App(): React.JSX.Element {
       voiceConfig
     ]
   )
+  // The layout of the last render, for work that outlives a render.
+  const layoutDocRef = useRef(layoutDoc)
+  layoutDocRef.current = layoutDoc
   const layoutVoice = useMemo(() => effectiveVoice(layoutDoc), [layoutDoc])
   const layoutHasMicWidget = useMemo(
     () =>
@@ -2143,7 +2143,7 @@ export function App(): React.JSX.Element {
   }
 
   const generateFromServer = async (): Promise<void> => {
-    const startScreens = screensRef.current
+    const startScreens = layoutDocRef.current.screens
     setFileMsg('generate: reading units from the server…')
     const wanted = generateMetaPaths(pathInfo)
     const meta = new Map<string, PathMeta>()
@@ -2169,11 +2169,13 @@ export function App(): React.JSX.Element {
       return
     }
     // A Clear, Load or Import while the units were read wins over this.
-    if (screensRef.current !== startScreens) {
+    const now = layoutDocRef.current
+    if (now.screens !== startScreens) {
       setFileMsg('generate: dropped, the layout changed meanwhile')
       return
     }
-    adoptLayout({ ...layoutDoc, screens: made }, true)
+    // The settings as they are now: they may have changed meanwhile.
+    adoptLayout({ ...now, screens: made }, true)
     const count = made.reduce((n, s) => n + s.widgets.length, 0)
     setFileMsg(
       `generated ${made.length} pages with ${count} widgets` +
