@@ -467,6 +467,7 @@ export function WidgetSheet(props: {
                           </select>
                         ) : t === 'number' ? (
                           <NumberField
+                            aria-label={`option ${i + 1} value`}
                             value={typeof o.value === 'number' ? o.value : 0}
                             onChange={(n) => set({ ...o, value: n })}
                           />

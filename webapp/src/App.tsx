@@ -724,6 +724,8 @@ export function App(): React.JSX.Element {
   const [liveMirrorStatus, setLiveMirrorStatus] = useState<string>('')
   const [wasmStatus, setWasmStatus] = useState<string>('')
   const [pushResult, setPushResult] = useState<PushResult | null>(null)
+  // What the push left out for this panel, so a success says so.
+  const [pushLeftOut, setPushLeftOut] = useState<string | null>(null)
   const [pushErr, setPushErr] = useState<string | null>(null)
 
   // The in-flight (or settled) self-paths request. Push awaits it so a
@@ -2037,11 +2039,17 @@ export function App(): React.JSX.Element {
     const payload = layoutWithoutUnadvertisedHistory(withVoice, targetHello)
     // A panel that does not report stale_s would ignore it; leave it out
     // of what it gets, but keep it in the saved layout.
-    if (payload.stale_s !== undefined && !targetHello?.display?.stale_s)
+    let leftOut: string | null = null
+    if (payload.stale_s !== undefined && !targetHello?.display?.stale_s) {
       delete payload.stale_s
+      leftOut = targetHello
+        ? 'stale values left out: this panel does not report stale_s'
+        : 'stale values left out: the panel did not answer /hello'
+    }
     try {
       const r = await pushLayout(deviceUrl, payload)
       setPushResult(r)
+      setPushLeftOut(leftOut)
       // Persist on successful device push (not on validation failure).
       // Save errors are non-fatal — surface but don't overwrite the
       // push success message.
@@ -2351,9 +2359,13 @@ export function App(): React.JSX.Element {
       key: 'push',
       ok: pushResult.ok,
       text: pushResult.ok
-        ? `Pushed ${pushResult.screens} screens, ${pushResult.widgets} widgets`
+        ? `Pushed ${pushResult.screens} screens, ${pushResult.widgets} widgets` +
+          (pushLeftOut ? `; ${pushLeftOut}` : '')
         : (pushResult.err ?? 'Push failed'),
-      clear: () => setPushResult(null)
+      clear: () => {
+        setPushResult(null)
+        setPushLeftOut(null)
+      }
     })
   if (pushErr)
     notices.push({
