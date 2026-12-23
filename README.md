@@ -30,6 +30,7 @@ Toggle with the **Preview / Mirror** switch in the toolbar (in the menu on a nar
 - **Multi-screen** layouts with a tab strip rendered at the canvas bottom (height matches the device). Add, rename, delete screens; **drag-and-drop tab reorder** (via `@dnd-kit`).
 - **Save / Load** to the SK server (persists across browser refresh, via the plugin's `/layout` endpoint).
 - **Export / Import** as a JSON file.
+- **Generate from Signal K** in the menu: a first layout from the paths the server has, a page per group (navigation, wind, depth, engines, batteries, tanks, switches, environment). Where a group's paths exist it draws the instrument (compass, wind, battery, tank, switches that take a PUT), the other readings become value tiles in the units the server's `displayUnits` names, or knots, degrees, °C, % and the like without them. The groups follow the idea of [DisplaySK](https://github.com/OpenFairWind/DisplaySK)'s generator.
 - **Clear** to start over.
 - **Copy / Paste** the selected widget with Ctrl/Cmd-C and Ctrl/Cmd-V (respects focused inputs).
 - **Display formatting auto-derived from SK metadata** — `unit`, `scale`, `offset`, and `decimals` populate from the path's `displayUnits` formula when you pick a path or load an existing layout (so a ratio path automatically shows as a percentage when SK says so).

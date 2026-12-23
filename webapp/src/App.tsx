@@ -100,8 +100,10 @@ import {
   setBrightness,
   type DiscoveredDevice,
   type MetaZone,
+  type PathMeta,
   type PushResult
 } from './api'
+import { generateMetaPaths, generateScreens } from './generate'
 import type {
   Layout,
   Screen,
@@ -2087,6 +2089,57 @@ export function App(): React.JSX.Element {
     )
   }, [hello])
 
+  // A first layout from what the server has; it replaces the pages, so
+  // it asks first, like Load and Clear.
+  const onGenerate = (): void => {
+    setFileMsg(null)
+    if (pathInfo.length === 0) {
+      setFileMsg('generate: no paths from the Signal K server yet')
+      return
+    }
+    setPendingConfirm({
+      message:
+        'Make new pages from the paths on the Signal K server? The current pages will be replaced.',
+      action: 'generate',
+      run: () => void generateFromServer()
+    })
+  }
+
+  const generateFromServer = async (): Promise<void> => {
+    setFileMsg('generate: reading units from the server…')
+    const wanted = generateMetaPaths(pathInfo)
+    const meta = new Map<string, PathMeta>()
+    // A few at a time: a boat can list a hundred readings.
+    for (let i = 0; i < wanted.length; i += 8) {
+      const batch = wanted.slice(i, i + 8)
+      const got = await Promise.all(
+        batch.map((p) => fetchPathMeta(p).catch(() => null))
+      )
+      got.forEach((m, j) => {
+        const p = batch[j]
+        if (m && p !== undefined) meta.set(p, m)
+      })
+    }
+    const { screens: made, skipped } = generateScreens(pathInfo, {
+      pageW: displayW,
+      pageH: fixedStripPageH,
+      kinds: new Set(availableKinds),
+      meta: (p) => meta.get(p)
+    })
+    if (made.length === 0) {
+      setFileMsg('generate: none of the paths is one the generator knows')
+      return
+    }
+    adoptLayout({ ...layoutDoc, screens: made })
+    const count = made.reduce((n, s) => n + s.widgets.length, 0)
+    setFileMsg(
+      `generated ${made.length} pages with ${count} widgets` +
+        (skipped.length > 0
+          ? `; no room for ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`
+          : '')
+    )
+  }
+
   /* ---- editor chrome: widget list, sheet, menus, canvas fit ---- */
 
   const [railOpen, setRailOpenState] = useState<boolean>(loadRailOpen)
@@ -2504,6 +2557,18 @@ export function App(): React.JSX.Element {
             >
               {UI_ICONS.upload}
               Import file
+            </button>
+            <button
+              type="button"
+              className="pop-item"
+              disabled={pathInfo.length === 0}
+              onClick={() => {
+                setMenuOpen(false)
+                onGenerate()
+              }}
+            >
+              {UI_ICONS.plus}
+              Generate from Signal K
             </button>
             <hr />
             <div className="pop-group">Panel</div>
