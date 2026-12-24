@@ -305,6 +305,24 @@ describe('importKip', () => {
     )
   })
 
+  it('names a heel source the gauge does not read', () => {
+    const r = importKip(
+      kip(12, [
+        node('widget-heel-gauge', {
+          paths: { angle: { path: 'self.navigation.attitude.pitch' } }
+        }),
+        node('widget-heel-gauge', {
+          paths: { angle: { path: 'self.environment.heel' } }
+        })
+      ]),
+      opts
+    )
+    expect(widgets(r).map((w) => w.type)).toEqual(['heel', 'heel'])
+    expect(r.partial.map((k) => k.reason)).toEqual([
+      'reads navigation.attitude, not self.environment.heel'
+    ])
+  })
+
   it('names a wind source the dial does not read', () => {
     const r = importKip(
       kip(12, [

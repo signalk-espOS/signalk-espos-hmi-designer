@@ -574,6 +574,17 @@ function convert(
     case 'widget-horizon':
     case 'widget-sea-horizon':
       if (!can('heel')) return none('the display has no heel gauge')
+      // the gauge reads navigation.attitude itself
+      for (const v of Object.values(isObj(paths) ? paths : {})) {
+        const raw = isObj(v) ? v.path : undefined
+        const own = kipPath(raw)
+        if (
+          typeof raw === 'string' &&
+          raw.trim() !== '' &&
+          !(own ?? '').startsWith('navigation.attitude')
+        )
+          notes.push(`reads navigation.attitude, not ${raw}`)
+      }
       return one({ type: 'heel', label: name || 'Heel' })
     case 'widget-autopilot':
       if (!can('autopilot')) return none('the display has no autopilot')
@@ -648,10 +659,12 @@ function convert(
         }
         if (t === '3' && can('lamp'))
           made.push({ type: 'lamp', label, bind: path })
-        else if (t === '2' && can('button'))
+        else if (t === '2' && can('button')) {
           // KIP sends the press only, repeated while held, and nothing
           // on release
           made.push({ type: 'button', label, bind: path, press_value: on })
+          notes.push(`${label}: sends once per press, not again while held`)
+        }
         // a toggle here always PUTs true or false, which a numeric
         // switch may refuse
         else if (

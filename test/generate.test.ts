@@ -228,6 +228,7 @@ describe('generateScreens', () => {
       pageW: 320,
       pageH: 200
     })
+    expect(all(screens).length).toBeGreaterThan(0)
     for (const w of all(screens)) {
       expect(w.x + w.w).toBeLessThanOrEqual(320)
       expect(w.y + w.h).toBeLessThanOrEqual(200)

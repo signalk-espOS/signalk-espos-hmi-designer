@@ -1890,11 +1890,21 @@ export function App(): React.JSX.Element {
           )
         adoptLayout({ ...layoutDocRef.current, screens: r.screens }, true)
         const count = r.screens.reduce((n, sc) => n + sc.widgets.length, 0)
+        const line = (k: (typeof r.skipped)[number]): string =>
+          `${k.dashboard}: ${k.widget} (${k.reason})`
+        // the message holds four of each; the console holds them all
+        if (r.skipped.length > 4 || r.partial.length > 4)
+          console.warn(
+            `import of ${file.name}\nleft out:\n${r.skipped.map(line).join('\n')}\nin part:\n${r.partial.map(line).join('\n')}`
+          )
         const few = (list: typeof r.skipped): string =>
           list
             .slice(0, 4)
             .map((k) => `${k.widget} (${k.reason})`)
-            .join(', ') + (list.length > 4 ? '…' : '')
+            .join(', ') +
+          (list.length > 4
+            ? `, and ${list.length - 4} more (listed in the browser console)`
+            : '')
         setFileMsg(
           `imported ${r.screens.length} ${r.source} dashboards with ${count} widgets from ${file.name}` +
             (r.skipped.length > 0
