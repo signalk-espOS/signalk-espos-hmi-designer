@@ -398,6 +398,12 @@ describe('importKip', () => {
         opts
       )
     expect(wind('knots', 'knots').partial).toEqual([])
+    expect(wind('knots', '').partial.map((p) => p.reason)).toEqual([
+      "true wind speed shown in kn, not Signal K's unit"
+    ])
+    expect(wind('', 'furlongs').partial.map((p) => p.reason)).toEqual([
+      'unit "furlongs" shown in Signal K\'s unit'
+    ])
     expect(wind('knots', 'm/s').partial.map((p) => p.reason)).toEqual([
       'true wind speed shown in kn, not m/s'
     ])

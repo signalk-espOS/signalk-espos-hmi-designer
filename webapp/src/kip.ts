@@ -610,8 +610,10 @@ function convert(
               'environment.wind.speedApparent'
             ).display
           : undefined
-        // Only compared when the dial shows the apparent's format: its
-        // fallback notice would then name a conversion it does not make.
+        // The dial shows one speed format for both winds: the apparent's,
+        // or Signal K's unit without one. Where the true wind's differs,
+        // that is the notice, and its own fallback notice would name a
+        // conversion the dial never makes.
         const kept = notes.length
         const tru = slot('trueWindSpeed')
           ? shown(
@@ -621,22 +623,20 @@ function convert(
               'environment.wind.speedTrue'
             ).display
           : undefined
-        // Without an apparent speed the fallback notice is right: the
-        // dial then shows Signal K's unit.
-        if (app) notes.length = kept
-        // the dial has one speed format for both winds, the apparent's
-        if (tru && !app && (tru.scale !== 1 || (tru.offset ?? 0) !== 0))
-          notes.push(
-            `true wind speed shown in Signal K's unit, not ${tru.unit}`
-          )
-        else if (
-          app &&
-          tru &&
-          (app.unit !== tru.unit || app.scale !== tru.scale)
-        )
-          notes.push(
-            `true wind speed shown in ${app.unit || "Signal K's unit"}, not ${tru.unit || String(slot('trueWindSpeed')?.convertUnitTo ?? '')}`
-          )
+        if (tru) {
+          const dial = app ?? { unit: '', scale: 1 }
+          // m/s and Signal K's unit are the same numbers
+          if (
+            dial.scale !== tru.scale ||
+            (dial.offset ?? 0) !== (tru.offset ?? 0)
+          ) {
+            notes.length = kept
+            const asked = String(slot('trueWindSpeed')?.convertUnitTo ?? '')
+            notes.push(
+              `true wind speed shown in ${dial.unit || "Signal K's unit"}, not ${tru.unit || asked || "Signal K's unit"}`
+            )
+          }
+        }
         return one({
           type: 'wind',
           label: name || 'Wind',
