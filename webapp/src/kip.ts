@@ -588,12 +588,11 @@ function convert(
       if (!can('chart')) return none('the display has no chart')
       return one({ type: 'chart', label: name || 'Chart' })
     case 'widget-data-chart': {
-      const path = kipPath(
-        cfg.datachartPath ??
-          (typeof cfg.datasetUUID === 'string'
-            ? datasets.get(cfg.datasetUUID)
-            : undefined)
-      )
+      const path =
+        kipPath(cfg.datachartPath) ??
+        (typeof cfg.datasetUUID === 'string'
+          ? kipPath(datasets.get(cfg.datasetUUID))
+          : null)
       if (!path) return none('no path set')
       if (!can('trend')) return none('the display has no trend')
       const per: Record<string, number> = { second: 1, minute: 60, hour: 3600 }
