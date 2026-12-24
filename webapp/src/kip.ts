@@ -606,7 +606,8 @@ function convert(
         typeof cfg.datasetUUID === 'string'
           ? datasets.get(cfg.datasetUUID)
           : undefined
-      const path = kipPath(cfg.datachartPath) ?? kipPath(ds?.path)
+      // KIP 11 moved a chart's settings into its dataset, which wins
+      const path = kipPath(ds?.path) ?? kipPath(cfg.datachartPath)
       if (!path) return none('no path set')
       if (!can('trend')) return none('the display has no trend')
       const per: Record<string, number> = {
@@ -615,9 +616,8 @@ function convert(
         hour: 3600,
         day: 86400
       }
-      // a chart on a dataset takes its window from the dataset
-      const period = num(cfg.period) ?? num(ds?.period) ?? 10
-      const scale = String(cfg.timeScale ?? ds?.timeScaleFormat ?? '')
+      const period = num(ds?.period) ?? num(cfg.period) ?? 10
+      const scale = String(ds?.timeScaleFormat ?? cfg.timeScale ?? '')
       const span = period * (per[scale] ?? 60)
       return one({
         type: 'trend',

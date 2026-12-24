@@ -1838,14 +1838,14 @@ export function App(): React.JSX.Element {
     const startOps = layoutOps.current
     const startTarget = targetRef.current
     const req = ++replaceReq.current
+    // a newer import or generation owns the message too
+    const superseded = (): boolean => replaceReq.current !== req
     const changed = (): string | null =>
-      replaceReq.current !== req
-        ? 'another import or generation came after it'
-        : layoutOps.current !== startOps
-          ? 'the layout changed meanwhile'
-          : targetRef.current !== startTarget
-            ? 'the display changed meanwhile'
-            : null
+      layoutOps.current !== startOps
+        ? 'the layout changed meanwhile'
+        : targetRef.current !== startTarget
+          ? 'the display changed meanwhile'
+          : null
     try {
       const text = await file.text()
       const json: unknown = JSON.parse(text)
@@ -1876,6 +1876,7 @@ export function App(): React.JSX.Element {
           }
           r = importKip(json, { ...opts, units: (p) => units.get(p) })
         }
+        if (superseded()) return
         const why = changed()
         if (why) {
           setFileMsg(`import: dropped, ${why}`)
@@ -1920,6 +1921,7 @@ export function App(): React.JSX.Element {
       if (parsed.schema !== 1 || !Array.isArray(parsed.screens)) {
         throw new Error('not a valid layout (schema 1 with screens[])')
       }
+      if (superseded()) return
       const why = changed()
       if (why) {
         setFileMsg(`import: dropped, ${why}`)
@@ -1928,6 +1930,7 @@ export function App(): React.JSX.Element {
       adoptLayout(parsed)
       setFileMsg(`imported ${file.name}`)
     } catch (e) {
+      if (superseded()) return
       setFileMsg(`import failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
@@ -2237,16 +2240,13 @@ export function App(): React.JSX.Element {
       kinds: new Set(gen.kinds),
       meta: (p) => meta.get(p)
     })
+    if (replaceReq.current !== req) return
     if (made.length === 0) {
       setFileMsg('generate: none of the paths is one the generator knows')
       return
     }
     // Any change to the pages while the units were read wins over this.
     const now = layoutDocRef.current
-    if (replaceReq.current !== req) {
-      setFileMsg('generate: dropped, an import or generation came after it')
-      return
-    }
     if (layoutOps.current !== startOps) {
       setFileMsg('generate: dropped, the layout changed meanwhile')
       return

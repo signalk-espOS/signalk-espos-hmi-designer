@@ -364,7 +364,12 @@ describe('importKip', () => {
           {
             name: 'Helm',
             configuration: [
-              node('widget-data-chart', { datasetUUID: 'ds1' }),
+              // KIP 11 keeps the dataset's window, whatever the widget says
+              node('widget-data-chart', {
+                datasetUUID: 'ds1',
+                period: 10,
+                timeScale: 'minute'
+              }),
               node('widget-data-chart', { datasetUUID: 'gone' })
             ]
           }
