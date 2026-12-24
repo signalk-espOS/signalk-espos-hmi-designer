@@ -6,8 +6,10 @@
 
 import type { DisplayConfig, Screen, Widget, WidgetKind } from './schema'
 
-/** KIP lays a dashboard out on a 24 × 24 grid that fills the screen. */
+/** KIP lays a dashboard out on a 24 × 24 grid that fills the screen;
+ *  configuration version 11 had 12 × 12, which KIP doubles on upgrade. */
 const KIP_GRID = 24
+const KIP_GRID_V11 = 12
 
 const KIP_COLORS: Record<string, string> = {
   blue: '#3298ff',
@@ -58,9 +60,37 @@ const KIP_MEASURES: Record<string, { a: number; b: number; unit: string }> = {
   psi: { a: 6894.757, b: 0, unit: 'psi' },
   liter: { a: 0.001, b: 0, unit: 'L' },
   gallon: { a: 0.00378541, b: 0, unit: 'gal' },
+  m3: { a: 1, b: 0, unit: 'm³' },
   'm3/s': { a: 1, b: 0, unit: 'm³/s' },
+  'l/min': { a: 0.001 / 60, b: 0, unit: 'L/min' },
   'l/h': { a: 1 / 3.6e6, b: 0, unit: 'L/h' },
+  'g/min': { a: 0.00378541 / 60, b: 0, unit: 'gal/min' },
   'g/h': { a: 0.00378541 / 3600, b: 0, unit: 'gal/h' },
+  'm/m3': { a: 1, b: 0, unit: 'm/m³' },
+  'nm/l': { a: 1852 / 0.001, b: 0, unit: 'nm/L' },
+  'nm/g': { a: 1852 / 0.00378541, b: 0, unit: 'nm/gal' },
+  'km/l': { a: 1000 / 0.001, b: 0, unit: 'km/L' },
+  mpg: { a: 1609.344 / 0.00378541, b: 0, unit: 'mpg' },
+  'm/J': { a: 1, b: 0, unit: 'm/J' },
+  'nm/J': { a: 1852, b: 0, unit: 'nm/J' },
+  'nm/kWh': { a: 1852 / 3.6e6, b: 0, unit: 'nm/kWh' },
+  'km/kWh': { a: 1000 / 3.6e6, b: 0, unit: 'km/kWh' },
+  C: { a: 1, b: 0, unit: 'C' },
+  Ah: { a: 3600, b: 0, unit: 'Ah' },
+  mW: { a: 0.001, b: 0, unit: 'mW' },
+  J: { a: 1, b: 0, unit: 'J' },
+  kWh: { a: 3.6e6, b: 0, unit: 'kWh' },
+  ohm: { a: 1, b: 0, unit: 'Ω' },
+  kiloohm: { a: 1000, b: 0, unit: 'kΩ' },
+  mmHg: { a: 133.322387415, b: 0, unit: 'mmHg' },
+  inHg: { a: 3386.389, b: 0, unit: 'inHg' },
+  'kg/m3': { a: 1, b: 0, unit: 'kg/m³' },
+  Days: { a: 86400, b: 0, unit: 'd' },
+  KHz: { a: 1000, b: 0, unit: 'kHz' },
+  MHz: { a: 1e6, b: 0, unit: 'MHz' },
+  GHz: { a: 1e9, b: 0, unit: 'GHz' },
+  grad: { a: Math.PI / 200, b: 0, unit: 'gon' },
+  pdeg: { a: 1, b: 0, unit: '°' },
   percent: { a: 0.01, b: 0, unit: '%' },
   percentraw: { a: 1, b: 0, unit: '%' },
   ratio: { a: 1, b: 0, unit: '' },
@@ -96,11 +126,21 @@ const KIP_NAMES: Record<string, string> = {
 
 export class KipError extends Error {}
 
+/** A path's unit as the server presents it: shown = SI × scale + offset. */
+export interface KipUnits {
+  unit: string
+  scale: number
+  offset: number
+}
+
 export interface KipImportOptions {
   pageW: number
   pageH: number
   /** The kinds the target display renders. */
   kinds: ReadonlySet<WidgetKind>
+  /** The server's units per path. SKip shows a reading in these once
+   *  they are known, its stored unit only until then. */
+  units?: (path: string) => KipUnits | undefined
 }
 
 export interface KipSkip {
@@ -114,6 +154,9 @@ export interface KipImportResult {
   source: string
   screens: Screen[]
   skipped: KipSkip[]
+  /** Widgets brought in with something left behind: a control that only
+   *  shows its state, a unit kept as Signal K's, a switch it could not take. */
+  partial: KipSkip[]
 }
 
 type Obj = Record<string, unknown>
@@ -154,6 +197,7 @@ interface Dashboard {
 function dashboardsOf(json: unknown): {
   source: string
   si: boolean
+  grid: number
   list: Dashboard[]
 } {
   let raw: unknown[]
@@ -189,7 +233,12 @@ function dashboardsOf(json: unknown): {
         : `Dashboard ${i + 1}`,
     nodes: Array.isArray(d.configuration) ? d.configuration.filter(isObj) : []
   }))
-  return { source, si: version !== undefined && version >= 22, list }
+  return {
+    source,
+    si: version !== undefined && version >= 22,
+    grid: version === 11 ? KIP_GRID_V11 : KIP_GRID,
+    list
+  }
 }
 
 interface Box {
@@ -258,6 +307,8 @@ interface Converted {
   parts: { part: Part; cell: Box }[]
   name: string
   reason?: string
+  /** What the parts leave out of the KIP widget. */
+  notes?: string[]
 }
 
 const WHOLE: Box = { x: 0, y: 0, w: 1, h: 1 }
@@ -270,12 +321,18 @@ function labelOf(path: string): string {
 
 /** Several parts in one KIP widget, side by side in two columns at
  *  most, or in one row for a wide widget. */
-function spread(name: string, parts: Part[], node: Obj): Converted {
+function spread(
+  name: string,
+  parts: Part[],
+  node: Obj,
+  notes: string[] = []
+): Converted {
   const wide = (num(node.w) ?? 1) > (num(node.h) ?? 1)
   const across = parts.length > 2 ? 2 : wide ? parts.length : 1
   const down = Math.ceil(parts.length / across)
   return {
     name,
+    notes,
     parts: parts.map((part, i) => ({
       part,
       cell: {
@@ -291,11 +348,16 @@ function spread(name: string, parts: Part[], node: Obj): Converted {
 function convert(
   node: Obj,
   si: boolean,
-  can: (k: WidgetKind) => boolean
+  can: (k: WidgetKind) => boolean,
+  units: ((path: string) => KipUnits | undefined) | undefined
 ): Converted {
   const input = isObj(node.input) ? node.input : {}
   const wp = isObj(input.widgetProperties) ? input.widgetProperties : {}
-  const sel = String(node.selector ?? wp.type ?? '')
+  // KIP 12 hosts every widget in "widget-host2" and names the kind in
+  // widgetProperties.type; older files put the kind in the selector.
+  const host =
+    typeof node.selector === 'string' && /^widget-host\d*$/.test(node.selector)
+  const sel = String((host ? wp.type : node.selector) ?? wp.type ?? '')
   const cfg = isObj(wp.config) ? wp.config : {}
   const paths = cfg.paths
   const slot = (k: string): Obj | undefined =>
@@ -310,9 +372,11 @@ function convert(
     name: title,
     reason
   })
+  const notes: string[] = []
   const one = (part: Part): Converted => ({
     parts: [{ part, cell: WHOLE }],
-    name: title
+    name: title,
+    notes
   })
   const missing = (k: string): Converted => {
     const raw = slot(k)?.path
@@ -325,13 +389,32 @@ function convert(
     )
   }
 
-  // The tile's format and, for a gauge, its scale in the shown unit.
+  // The tile's format and, for a gauge, its scale in the shown unit:
+  // the server's for a reading when it has one (SKip shows those), else
+  // the one the file stored.
   const shown = (
     k: string,
-    measureOf?: unknown
+    measureOf?: unknown,
+    fixed = false,
+    pathOfReading: string | null = pathOf(k)
   ): { display: DisplayConfig; a: number; b: number } => {
     const m = String(measureOf ?? slot(k)?.convertUnitTo ?? '')
-    const u = KIP_MEASURES[m] ?? { a: 1, b: 0, unit: m }
+    const server =
+      !fixed && pathOfReading && units ? units(pathOfReading) : undefined
+    let u = KIP_MEASURES[m]
+    if (server && server.scale !== 0)
+      u = {
+        a: 1 / server.scale,
+        b: -server.offset / server.scale,
+        unit: server.unit
+      }
+    if (!u) {
+      // a unit with no fixed factor (a time of day, minutes of latitude)
+      // is shown as Signal K sends it, and said so
+      const note = `unit "${m}" shown in Signal K's unit`
+      if (!notes.includes(note)) notes.push(note)
+      u = { a: 1, b: 0, unit: '' }
+    }
     const dec = num(cfg.numDecimal)
     // 1 / 0.514444444 is 1.9438444…; ten digits are plenty
     const tidy = (v: number): number => Number(v.toPrecision(10))
@@ -352,11 +435,17 @@ function convert(
   ): { display: DisplayConfig; min: number; max: number } | null => {
     const s = shown(k)
     const sc = isObj(cfg.displayScale) ? cfg.displayScale : {}
+    // The scale as the file stored it, which may not be the unit shown.
+    const stored = KIP_MEASURES[String(slot(k)?.convertUnitTo ?? '')] ?? {
+      a: 1,
+      b: 0
+    }
     const bound = (v: unknown): number | undefined => {
       const x = num(v)
       if (x === undefined) return undefined
-      // SKip 22 and later keep the scale in SI, the others as shown
-      return si ? (x - s.b) / s.a : x
+      // SKip 22 and later keep the scale in SI, the others in their unit
+      const raw = si ? x : x * stored.a + stored.b
+      return (raw - s.b) / s.a
     }
     const lo = bound(sc.lower)
     const hi = bound(sc.upper)
@@ -384,6 +473,9 @@ function convert(
       const path = pathOf(k)
       if (!path) return missing(k)
       if (!can('label')) return none('the display has no label')
+      // KIP's multi-state switch also PUTs a state; here it only shows one
+      if (sel === 'widget-multi-state-switch')
+        notes.push('shows the state only: choosing one is not taken over')
       return one({
         type: 'label',
         label: name || labelOf(path),
@@ -450,7 +542,7 @@ function convert(
         type: 'value',
         label: name || labelOf(path),
         bind: path,
-        display: shown('gaugePath', 'deg').display
+        display: shown('gaugePath', 'deg', true).display
       })
     }
     case 'widget-wind-steer':
@@ -479,7 +571,7 @@ function convert(
         type: 'trend',
         label: name || labelOf(path),
         bind: path,
-        display: shown('', cfg.convertUnitTo).display,
+        display: shown('', cfg.convertUnitTo, false, path).display,
         window_s: Math.max(60, Math.min(86400, Math.round(span)))
       })
     }
@@ -498,11 +590,13 @@ function convert(
       for (const c of ctrls) {
         const p = list.find((x) => x.pathID === c.pathID)
         const path = p ? kipPath(p.path) : null
-        if (!path) continue
-        const label =
-          typeof c.ctrlLabel === 'string' && c.ctrlLabel
-            ? c.ctrlLabel
-            : labelOf(path)
+        const named =
+          typeof c.ctrlLabel === 'string' && c.ctrlLabel ? c.ctrlLabel : ''
+        if (!path) {
+          notes.push(`${named || 'a switch'}: no path of this vessel`)
+          continue
+        }
+        const label = named || labelOf(path)
         const on = c.isNumeric === true ? 1 : true
         const off = c.isNumeric === true ? 0 : false
         // KIP's control types: 1 a toggle, 2 a push button, 3 a light
@@ -526,6 +620,12 @@ function convert(
           can('toggle')
         )
           made.push({ type: 'toggle', label, bind: path })
+        else
+          notes.push(
+            t !== '2' && t !== '3' && c.isNumeric === true
+              ? `${label}: a numeric toggle, which a toggle here cannot send`
+              : `${label}: the display has no ${t === '3' ? 'lamp' : t === '2' ? 'button' : 'toggle'}`
+          )
       }
       if (made.length === 0)
         return none('switch panel with no switch this display takes')
@@ -534,6 +634,7 @@ function convert(
       const tall = h >= w
       return {
         name: title,
+        notes,
         parts: made.map((part, i) => ({
           part,
           cell: tall
@@ -584,11 +685,13 @@ function convert(
       for (const c of ctrls) {
         const p = list.find((x) => x.pathID === c.pathID)
         const path = p ? kipPath(p.path) : null
-        if (!path) continue
-        const label =
-          typeof c.ctrlLabel === 'string' && c.ctrlLabel
-            ? c.ctrlLabel
-            : labelOf(path)
+        const named =
+          typeof c.ctrlLabel === 'string' && c.ctrlLabel ? c.ctrlLabel : ''
+        if (!path) {
+          notes.push(`${named || 'a light'}: no path of this vessel`)
+          continue
+        }
+        const label = named || labelOf(path)
         made.push({
           type: 'lamp',
           label,
@@ -599,7 +702,7 @@ function convert(
         })
       }
       return made.length > 0
-        ? spread(title, made, node)
+        ? spread(title, made, node, notes)
         : none('zones panel with no paths')
     }
     default:
@@ -626,10 +729,11 @@ export function importKip(
   json: unknown,
   opts: KipImportOptions
 ): KipImportResult {
-  const { source, si, list } = dashboardsOf(json)
+  const { source, si, grid, list } = dashboardsOf(json)
   const can = (k: WidgetKind): boolean => opts.kinds.has(k)
   const screens: Screen[] = []
   const skipped: KipSkip[] = []
+  const partial: KipSkip[] = []
   const ids = new Set<string>()
   const pageIds = new Set<string>()
   const fresh = (base: string, taken: Set<string>): string => {
@@ -643,12 +747,14 @@ export function importKip(
   const H = opts.pageH
   for (const d of list) {
     const widgets: Widget[] = []
-    for (const leaf of leaves(d.nodes, WHOLE, KIP_GRID, KIP_GRID)) {
-      const r = convert(leaf.node, si, can)
+    for (const leaf of leaves(d.nodes, WHOLE, grid, grid)) {
+      const r = convert(leaf.node, si, can, opts.units)
       if (r.reason !== undefined) {
         skipped.push({ dashboard: d.name, widget: r.name, reason: r.reason })
         continue
       }
+      for (const reason of r.notes ?? [])
+        partial.push({ dashboard: d.name, widget: r.name, reason })
       for (const { part, cell } of r.parts) {
         const b = leaf.box
         const x0 = (b.x + b.w * cell.x) * W
@@ -683,5 +789,5 @@ export function importKip(
       widgets
     })
   }
-  return { source, screens, skipped }
+  return { source, screens, skipped, partial }
 }

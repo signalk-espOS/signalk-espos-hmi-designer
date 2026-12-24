@@ -21,9 +21,10 @@ const KINDS: ReadonlySet<WidgetKind> = new Set<WidgetKind>([
 
 const opts = { pageW: 1000, pageH: 480, kinds: KINDS }
 
-// A KIP widget node: a place on the 24 × 24 grid and its config.
+// A KIP widget node: a place on the 24 × 24 grid and its config, hosted
+// the way KIP 12 saves it (the kind in widgetProperties.type).
 const node = (
-  selector: string,
+  type: string,
   config: Record<string, unknown>,
   at: { x: number; y: number; w: number; h: number } = {
     x: 0,
@@ -33,8 +34,8 @@ const node = (
   }
 ) => ({
   ...at,
-  selector,
-  input: { widgetProperties: { type: selector, uuid: 'u', config } }
+  selector: 'widget-host2',
+  input: { widgetProperties: { type, uuid: 'u', config } }
 })
 
 const numeric = (path: string, convertUnitTo: string, extra = {}) =>
@@ -363,6 +364,105 @@ describe('importKip', () => {
       )
     )
     expect(new Set(ws.map((w) => w.id)).size).toBe(2)
+  })
+
+  it('reads the kind from the selector in files that put it there', () => {
+    const n = numeric('self.navigation.speedOverGround', 'knots')
+    const ws = widgets(
+      importKip(kip(12, [{ ...n, selector: 'widget-numeric' }]), opts)
+    )
+    expect(ws.map((w) => w.type)).toEqual(['value'])
+  })
+
+  it('places version 11 widgets on its 12 × 12 grid', () => {
+    const n = {
+      ...numeric('self.navigation.speedOverGround', 'knots'),
+      x: 6,
+      y: 0,
+      w: 6,
+      h: 6
+    }
+    const [w] = widgets(importKip(kip(11, [n]), opts))
+    expect(w).toMatchObject({ x: 504, y: 4, w: 492 })
+  })
+
+  it('converts every fixed KIP unit and says which it cannot', () => {
+    const ws = widgets(
+      importKip(
+        kip(12, [
+          numeric('self.propulsion.main.fuel.rate', 'l/min'),
+          numeric('self.environment.outside.pressure', 'inHg')
+        ]),
+        opts
+      )
+    )
+    expect(ws[0]?.display).toMatchObject({ unit: 'L/min', scale: 60000 })
+    expect(ws[1]?.display).toMatchObject({ unit: 'inHg' })
+    const r = importKip(
+      kip(12, [numeric('self.navigation.position.latitude', 'latitudeMin')]),
+      opts
+    )
+    expect(widgets(r)[0]?.display).toMatchObject({ unit: '', scale: 1 })
+    expect(r.partial.map((k) => k.reason)).toEqual([
+      'unit "latitudeMin" shown in Signal K\'s unit'
+    ])
+  })
+
+  it('says what a switch panel and a multi-state switch leave behind', () => {
+    const panel = node('widget-boolean-switch', {
+      paths: [
+        { pathID: 'a', path: 'self.electrical.switches.nav.state' },
+        { pathID: 'b', path: 'self.electrical.switches.deck.state' },
+        { pathID: 'c', path: 'vessels.other.electrical.switches.x.state' }
+      ],
+      multiChildCtrls: [
+        { pathID: 'a', ctrlLabel: 'Nav', type: '1' },
+        { pathID: 'b', ctrlLabel: 'Deck', type: '1', isNumeric: true },
+        { pathID: 'c', ctrlLabel: 'Other', type: '1' }
+      ]
+    })
+    const multi = node('widget-multi-state-switch', {
+      displayName: 'Mode',
+      paths: { controlPath: { path: 'self.steering.autopilot.state' } }
+    })
+    const r = importKip(kip(12, [panel, multi]), opts)
+    expect(widgets(r).map((w) => w.type)).toEqual(['toggle', 'label'])
+    expect(r.partial.map((k) => k.reason)).toEqual([
+      'Deck: a numeric toggle, which a toggle here cannot send',
+      'Other: no path of this vessel',
+      'shows the state only: choosing one is not taken over'
+    ])
+  })
+
+  it('shows SKip readings and scales in the server unit', () => {
+    const skip = {
+      app: { configVersion: 22 },
+      dashboards: [
+        {
+          name: 'Helm',
+          configuration: [
+            numeric('self.navigation.speedOverGround', 'knots'),
+            node('widget-gauge-ng-radial', {
+              paths: {
+                gaugePath: {
+                  path: 'self.navigation.speedThroughWater',
+                  convertUnitTo: 'knots'
+                }
+              },
+              displayScale: { lower: 0, upper: 5 }
+            })
+          ]
+        }
+      ]
+    }
+    const ws = widgets(
+      importKip(skip, {
+        ...opts,
+        units: () => ({ unit: 'km/h', scale: 3.6, offset: 0 })
+      })
+    )
+    expect(ws[0]?.display).toMatchObject({ unit: 'km/h', scale: 3.6 })
+    expect(ws[1]).toMatchObject({ type: 'arc', min: 0, max: 18 })
   })
 
   it('refuses files that are not KIP dashboards', () => {

@@ -77,6 +77,7 @@ import {
 
 import {
   deriveDisplayDefaults,
+  type DisplayDefaults,
   deviceLabel,
   fillDisplay,
   checkServerAccess,
@@ -1858,11 +1859,42 @@ export function App(): React.JSX.Element {
       const text = await file.text()
       const json: unknown = JSON.parse(text)
       if (isKipConfig(json)) {
-        const r = importKip(json, {
+        const opts = {
           pageW: displayW,
           pageH: fixedStripPageH,
           kinds: new Set(availableKinds)
-        })
+        }
+        let r = importKip(json, opts)
+        if (r.source === 'SKip') {
+          // SKip shows a reading in the server's unit once it knows it,
+          // so the import asks the server too.
+          const startOps = layoutOps.current
+          const startTarget = targetRef.current
+          const wanted = [
+            ...new Set(r.screens.flatMap((sc) => sc.widgets.flatMap(bindsOf)))
+          ]
+          const units = new Map<string, DisplayDefaults>()
+          for (let i = 0; i < wanted.length; i += 8) {
+            const batch = wanted.slice(i, i + 8)
+            const got = await Promise.all(
+              batch.map((p) => fetchPathMeta(p).catch(() => null))
+            )
+            got.forEach((m, j) => {
+              const p = batch[j]
+              const d = m ? deriveDisplayDefaults(m) : null
+              if (d && p !== undefined) units.set(p, d)
+            })
+          }
+          if (layoutOps.current !== startOps) {
+            setFileMsg('import: dropped, the layout changed meanwhile')
+            return
+          }
+          if (targetRef.current !== startTarget) {
+            setFileMsg('import: dropped, the display changed meanwhile')
+            return
+          }
+          r = importKip(json, { ...opts, units: (p) => units.get(p) })
+        }
         if (r.screens.length === 0)
           throw new Error(
             `no widget of this ${r.source} file has a match here` +
@@ -1870,16 +1902,20 @@ export function App(): React.JSX.Element {
                 ? ` (${r.skipped[0].widget}: ${r.skipped[0].reason})`
                 : '')
           )
-        adoptLayout({ ...layoutDoc, screens: r.screens }, true)
+        adoptLayout({ ...layoutDocRef.current, screens: r.screens }, true)
         const count = r.screens.reduce((n, sc) => n + sc.widgets.length, 0)
-        const left = r.skipped
-          .slice(0, 4)
-          .map((k) => `${k.widget} (${k.reason})`)
-          .join(', ')
+        const few = (list: typeof r.skipped): string =>
+          list
+            .slice(0, 4)
+            .map((k) => `${k.widget} (${k.reason})`)
+            .join(', ') + (list.length > 4 ? '…' : '')
         setFileMsg(
           `imported ${r.screens.length} ${r.source} dashboards with ${count} widgets from ${file.name}` +
             (r.skipped.length > 0
-              ? `; left out ${r.skipped.length}: ${left}${r.skipped.length > 4 ? '…' : ''}`
+              ? `; left out ${r.skipped.length}: ${few(r.skipped)}`
+              : '') +
+            (r.partial.length > 0
+              ? `; in part ${r.partial.length}: ${few(r.partial)}`
               : '')
         )
         return
@@ -2142,6 +2178,11 @@ export function App(): React.JSX.Element {
         k === 'chart'
     )
   }, [hello])
+  // The page and kinds a generation or import was made for: one that
+  // finishes after the display changed would not fit it.
+  const targetKey = `${displayW}x${fixedStripPageH}:${availableKinds.join(',')}`
+  const targetRef = useRef(targetKey)
+  targetRef.current = targetKey
 
   // A first layout from what the server has; it replaces the pages, so
   // it asks first, like Load and Clear.
@@ -2161,6 +2202,7 @@ export function App(): React.JSX.Element {
 
   const generateFromServer = async (): Promise<void> => {
     const startOps = layoutOps.current
+    const startTarget = targetRef.current
     setFileMsg('generate: reading units from the server…')
     const wanted = generateMetaPaths(pathInfo)
     const meta = new Map<string, PathMeta>()
@@ -2189,6 +2231,10 @@ export function App(): React.JSX.Element {
     const now = layoutDocRef.current
     if (layoutOps.current !== startOps) {
       setFileMsg('generate: dropped, the layout changed meanwhile')
+      return
+    }
+    if (targetRef.current !== startTarget) {
+      setFileMsg('generate: dropped, the display changed meanwhile')
       return
     }
     // The settings as they are now: they may have changed meanwhile.
