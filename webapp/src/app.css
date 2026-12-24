@@ -1482,3 +1482,16 @@ button.danger,
     transition: none;
   }
 }
+
+/* A select's option: label, value, type and a remove button on one row,
+   each at least a fingertip tall. */
+.option-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto 44px;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.option-row > * {
+  min-height: 44px;
+  min-width: 0;
+}

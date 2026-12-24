@@ -58,6 +58,7 @@ import {
   DEFAULT_TAB_STRIP_HEIGHT,
   effectiveVoice,
   IDLE_DIM_PRESETS,
+  STALE_PRESETS,
   MIC_KINDS,
   IDLE_TIMEOUT_PRESETS,
   MIN_DEVICE_FIRMWARE,
@@ -306,6 +307,28 @@ function defaultWidget(
     // Big enough for a few tiles around the boat and the zoom buttons.
     case 'chart':
       return { ...base, type: 'chart', w: 480, h: 360, label: '' }
+    case 'position':
+      return { ...base, type: 'position', w: 240, h: 110, label: 'Position' }
+    case 'clock':
+      return { ...base, type: 'clock', w: 160, h: 90, label: '' }
+    case 'horizon':
+      return { ...base, type: 'horizon', w: 240, h: 240, label: '' }
+    case 'select':
+      return {
+        ...base,
+        type: 'select',
+        w: 320,
+        h: 80,
+        bind: '',
+        options: [
+          { label: 'Off', value: 'off' },
+          { label: 'On', value: 'on' }
+        ]
+      }
+    case 'timer':
+      return { ...base, type: 'timer', w: 280, h: 170, label: 'Start' }
+    case 'alert':
+      return { ...base, type: 'alert', w: 220, h: 110, bind: '' }
     // The four voice widgets are panel-local: no bind, no SignalK. Sized like
     // the switch tiles they resemble; the device supplies its own caption
     // (TALK / SPEAKER / MIC / VOLUME) when label is empty.
@@ -630,6 +653,7 @@ export function App(): React.JSX.Element {
     Layout['display'] | undefined
   >(undefined)
   const [showDisplayModal, setShowDisplayModal] = useState<boolean>(false)
+  const [staleSec, setStaleSec] = useState<number | undefined>(undefined)
   const [voiceConfig, setVoiceConfig] = useState<Layout['voice'] | undefined>(
     undefined
   )
@@ -720,6 +744,8 @@ export function App(): React.JSX.Element {
   const [liveMirrorStatus, setLiveMirrorStatus] = useState<string>('')
   const [wasmStatus, setWasmStatus] = useState<string>('')
   const [pushResult, setPushResult] = useState<PushResult | null>(null)
+  // What the push left out for this panel, so a success says so.
+  const [pushLeftOut, setPushLeftOut] = useState<string | null>(null)
   const [pushErr, setPushErr] = useState<string | null>(null)
 
   // The in-flight (or settled) self-paths request. Push awaits it so a
@@ -858,6 +884,7 @@ export function App(): React.JSX.Element {
       ...(displayConfig ? { display: displayConfig } : {}),
       ...(themeConfig ? { theme: themeConfig } : {}),
       ...(voiceConfig ? { voice: voiceConfig } : {}),
+      ...(staleSec ? { stale_s: staleSec } : {}),
       screens
     }),
     [
@@ -868,7 +895,8 @@ export function App(): React.JSX.Element {
       notifConfig,
       displayConfig,
       themeConfig,
-      voiceConfig
+      voiceConfig,
+      staleSec
     ]
   )
   // The layout of the last render, for work that outlives a render.
@@ -1005,6 +1033,7 @@ export function App(): React.JSX.Element {
         s.widgets.some(
           (w) =>
             w.type === 'notifications' ||
+            w.type === 'alert' ||
             (w.type === 'lamp' && w.bind.startsWith('notifications.'))
         )
       ),
@@ -1766,6 +1795,9 @@ export function App(): React.JSX.Element {
     setDisplayConfig(l.display)
     setThemeConfig(l.theme)
     setVoiceConfig(l.voice)
+    setStaleSec(
+      typeof l.stale_s === 'number' && l.stale_s > 0 ? l.stale_s : undefined
+    )
     hydrateLayoutMeta(l, paths, false, !keepUnits)
   }
   // Expose adoptLayout to the boot-restore effect via the ref. The
@@ -2050,7 +2082,9 @@ export function App(): React.JSX.Element {
     }
     const nested = layoutDoc.screens.flatMap((s) =>
       s.widgets.flatMap((w) =>
-        bindsOf(w)
+        // A position reads the fields of its bind's object, so the bind
+        // itself must be a leaf the panel can subscribe to.
+        [...bindsOf(w), ...(w.type === 'position' && w.bind ? [w.bind] : [])]
           .filter((b) => isNestedBind(b, known))
           .map((b) => `${w.id}: ${b}`)
       )
@@ -2105,9 +2139,19 @@ export function App(): React.JSX.Element {
       return
     }
     const payload = layoutWithoutUnadvertisedHistory(withVoice, targetHello)
+    // A panel that does not report stale_s would ignore it; leave it out
+    // of what it gets, but keep it in the saved layout.
+    let leftOut: string | null = null
+    if (payload.stale_s !== undefined && !targetHello?.display?.stale_s) {
+      delete payload.stale_s
+      leftOut = targetHello
+        ? 'stale values left out: this panel does not report stale_s'
+        : 'stale values left out: the panel did not answer /hello'
+    }
     try {
       const r = await pushLayout(deviceUrl, payload)
       setPushResult(r)
+      setPushLeftOut(leftOut)
       // Persist on successful device push (not on validation failure).
       // Save errors are non-fatal — surface but don't overwrite the
       // push success message.
@@ -2154,7 +2198,13 @@ export function App(): React.JSX.Element {
         'rudder',
         'autopilot',
         'heading_tape',
-        'chart'
+        'chart',
+        'position',
+        'clock',
+        'horizon',
+        'select',
+        'timer',
+        'alert'
       ]
     return Object.keys(hello.widgets).filter(
       (k): k is WidgetKind =>
@@ -2185,7 +2235,13 @@ export function App(): React.JSX.Element {
         k === 'rudder' ||
         k === 'autopilot' ||
         k === 'heading_tape' ||
-        k === 'chart'
+        k === 'chart' ||
+        k === 'position' ||
+        k === 'clock' ||
+        k === 'horizon' ||
+        k === 'select' ||
+        k === 'timer' ||
+        k === 'alert'
     )
   }, [hello])
   // The page and kinds a generation or import was made for: one that
@@ -2488,9 +2544,13 @@ export function App(): React.JSX.Element {
       key: 'push',
       ok: pushResult.ok,
       text: pushResult.ok
-        ? `Pushed ${pushResult.screens} screens, ${pushResult.widgets} widgets`
+        ? `Pushed ${pushResult.screens} screens, ${pushResult.widgets} widgets` +
+          (pushLeftOut ? `; ${pushLeftOut}` : '')
         : (pushResult.err ?? 'Push failed'),
-      clear: () => setPushResult(null)
+      clear: () => {
+        setPushResult(null)
+        setPushLeftOut(null)
+      }
     })
   if (pushErr)
     notices.push({
@@ -2726,7 +2786,9 @@ export function App(): React.JSX.Element {
               {UI_ICONS.palette}
               Panel theme and colors
             </button>
-            {hello?.display?.idle_timeout && (
+            {(hello?.display?.idle_timeout ||
+              hello?.display?.stale_s ||
+              staleSec !== undefined) && (
               <button
                 type="button"
                 className="pop-item"
@@ -2736,7 +2798,7 @@ export function App(): React.JSX.Element {
                 }}
               >
                 {UI_ICONS.display}
-                Display power save
+                Display power save and values
               </button>
             )}
             {hello?.voice_config && (
@@ -3251,48 +3313,81 @@ export function App(): React.JSX.Element {
         >
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3>Display</h3>
-            <p className="muted small">
-              Backlight power save. After the chosen idle interval the panel
-              dims to the chosen brightness. Any touch, incoming notification (≥
-              min state), or a fresh layout push wakes it and re-arms the timer.
-            </p>
+            {(hello?.display?.idle_timeout || displayConfig) && (
+              <>
+                <p className="muted small">
+                  Backlight power save. After the chosen idle interval the panel
+                  dims to the chosen brightness. Any touch, incoming
+                  notification (≥ min state), or a fresh layout push wakes it
+                  and re-arms the timer.
+                </p>
+                <label>
+                  idle timeout
+                  <select
+                    value={displayConfig?.idle_timeout_sec ?? 0}
+                    onChange={(e) => {
+                      const sec = parseInt(e.target.value, 10)
+                      if (sec === 0) {
+                        setDisplayConfig(undefined)
+                      } else {
+                        setDisplayConfig({
+                          idle_timeout_sec: sec,
+                          idle_dim_pct: displayConfig?.idle_dim_pct ?? 0
+                        })
+                      }
+                    }}
+                  >
+                    {IDLE_TIMEOUT_PRESETS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  idle brightness
+                  <select
+                    value={displayConfig?.idle_dim_pct ?? 0}
+                    disabled={!displayConfig?.idle_timeout_sec}
+                    onChange={(e) => {
+                      const pct = parseInt(e.target.value, 10)
+                      setDisplayConfig({
+                        idle_timeout_sec: displayConfig?.idle_timeout_sec ?? 0,
+                        idle_dim_pct: pct
+                      })
+                    }}
+                  >
+                    {IDLE_DIM_PRESETS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="muted small">
+                  While dimmed the device shows a "TAP TO WAKE" overlay that
+                  consumes the first wake-tap, so no toggle or button underneath
+                  fires by accident. Tap-wake works at every brightness level —
+                  including 0% (fully off).
+                </p>
+              </>
+            )}
             <label>
-              idle timeout
+              values that stop
               <select
-                value={displayConfig?.idle_timeout_sec ?? 0}
+                value={staleSec ?? 0}
+                disabled={!hello?.display?.stale_s && !staleSec}
                 onChange={(e) => {
                   const sec = parseInt(e.target.value, 10)
-                  if (sec === 0) {
-                    setDisplayConfig(undefined)
-                  } else {
-                    setDisplayConfig({
-                      idle_timeout_sec: sec,
-                      idle_dim_pct: displayConfig?.idle_dim_pct ?? 0
-                    })
-                  }
+                  setStaleSec(sec > 0 ? sec : undefined)
                 }}
               >
-                {IDLE_TIMEOUT_PRESETS.map((p) => (
-                  <option key={p.value} value={p.value}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              idle brightness
-              <select
-                value={displayConfig?.idle_dim_pct ?? 0}
-                disabled={!displayConfig?.idle_timeout_sec}
-                onChange={(e) => {
-                  const pct = parseInt(e.target.value, 10)
-                  setDisplayConfig({
-                    idle_timeout_sec: displayConfig?.idle_timeout_sec ?? 0,
-                    idle_dim_pct: pct
-                  })
-                }}
-              >
-                {IDLE_DIM_PRESETS.map((p) => (
+                {STALE_PRESETS.some(
+                  (p) => p.value === (staleSec ?? 0)
+                ) ? null : (
+                  <option value={staleSec}>{staleSec} s</option>
+                )}
+                {STALE_PRESETS.map((p) => (
                   <option key={p.value} value={p.value}>
                     {p.label}
                   </option>
@@ -3300,10 +3395,12 @@ export function App(): React.JSX.Element {
               </select>
             </label>
             <p className="muted small">
-              While dimmed the device shows a "TAP TO WAKE" overlay that
-              consumes the first wake-tap, so no toggle or button underneath
-              fires by accident. Tap-wake works at every brightness level —
-              including 0% (fully off).
+              {hello?.display?.stale_s
+                ? 'A number with no update for this long shows a dash instead ' +
+                  'of its last value. Paths whose Signal K meta says ' +
+                  'updateContract "event" or a timeout keep their own rule.'
+                : 'Needs a panel that reports stale_s in /hello; older ' +
+                  'firmware ignores the setting.'}
             </p>
             <div className="modal-actions">
               <button onClick={() => setShowDisplayModal(false)}>done</button>

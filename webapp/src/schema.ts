@@ -34,6 +34,12 @@ export type WidgetKind =
   | 'autopilot'
   | 'heading_tape'
   | 'chart'
+  | 'position'
+  | 'clock'
+  | 'horizon'
+  | 'select'
+  | 'timer'
+  | 'alert'
 
 export interface DisplayConfig {
   unit?: string
@@ -474,6 +480,80 @@ export interface ChartWidget extends WidgetCommon {
   ais_range?: number
 }
 
+/** Latitude over longitude of a position path (an object
+ *  {latitude, longitude}); `bind` defaults to navigation.position. */
+export interface PositionWidget extends WidgetCommon {
+  type: 'position'
+  /** Device default `dm` (54°19.123'N). */
+  format?: 'dm' | 'dms' | 'dd'
+}
+
+/** The display's own clock, local time unless `utc`. */
+export interface ClockWidget extends WidgetCommon {
+  type: 'clock'
+  /** Device default `hm`. */
+  format?: 'hm' | 'hms' | 'date' | 'datetime'
+  utc?: boolean
+}
+
+/** An artificial horizon from navigation.attitude (roll, pitch). */
+export interface HorizonWidget extends WidgetCommon {
+  type: 'horizon'
+  /** Degrees of pitch from the middle to the top edge, 5 to 45 (device
+   *  default 20). */
+  pitch_range?: number
+}
+
+/** One button of a select: the value it PUTs, with its JSON type. */
+export interface SelectOption {
+  label?: string
+  value: string | number | boolean
+}
+
+/** A row of 2 to 6 buttons, one per value of `bind`; the one matching
+ *  the path's value is lit, a tap PUTs its value. */
+export interface SelectWidget extends WidgetCommon {
+  type: 'select'
+  bind: string
+  options: SelectOption[]
+}
+
+/** A race start countdown run on the display itself. */
+export interface TimerWidget extends WidgetCommon {
+  type: 'timer'
+  /** Where the count starts, 1 to 60 (device default 5). */
+  minutes?: number
+}
+
+/** One notification as a tile, `bind` a notifications.* path. */
+export interface AlertWidget extends WidgetCommon {
+  type: 'alert'
+  bind: string
+}
+
+export const SELECT_MAX_OPTIONS = 6
+
+/** Why the panel would refuse an option, or null. It sends a value as
+ *  written, so it takes whole numbers that fit 32 bits and numbers of at
+ *  most 6 significant digits; "" and "null" read as no value on the
+ *  path, so no button could light for them. */
+export function selectOptionProblem(o: SelectOption): string | null {
+  const v = o.value
+  if (typeof v === 'string')
+    return v === '' || v === 'null'
+      ? 'a text value is neither empty nor "null"'
+      : null
+  if (typeof v !== 'number') return null
+  if (!Number.isFinite(v)) return 'not a number'
+  if (Number.isInteger(v))
+    return v < -2147483648 || v > 2147483647
+      ? 'whole numbers fit 32 bits (±2147483647)'
+      : null
+  return Number(Math.fround(v).toPrecision(6)) === v
+    ? null
+    : 'at most 6 significant digits'
+}
+
 export type Widget =
   | LabelWidget
   | ValueWidget
@@ -503,6 +583,12 @@ export type Widget =
   | AutopilotWidget
   | HeadingTapeWidget
   | ChartWidget
+  | PositionWidget
+  | ClockWidget
+  | HorizonWidget
+  | SelectWidget
+  | TimerWidget
+  | AlertWidget
 
 export interface Screen {
   id: string
@@ -576,6 +662,11 @@ export interface Layout {
   /** The panel's voice satellite. Push only to a device that reports
    *  `/hello.voice_config`. */
   voice?: LayoutVoiceConfig
+  /** Seconds without an update after which a number on screen shows a
+   *  dash, for paths whose Signal K meta sets no limit of its own. Omit
+   *  to leave it to the server. Push only to a device that reports
+   *  `/hello.display.stale_s`. */
+  stale_s?: number
   screens: Screen[]
 }
 
@@ -660,6 +751,16 @@ export const IDLE_DIM_PRESETS: ReadonlyArray<{
   { value: 75, label: '75% (slight dim)' }
 ]
 
+/** The layout's `stale_s` choices; 0 leaves it to the server. */
+export const STALE_PRESETS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: 'As the server says (default)' },
+  { value: 10, label: '10 s' },
+  { value: 30, label: '30 s' },
+  { value: 60, label: '1 min' },
+  { value: 120, label: '2 min' },
+  { value: 300, label: '5 min' }
+]
+
 /** Height in device pixels of the status overlay strip (matches the
  *  firmware constant kStripHeight in status_overlay.cpp). */
 export const STATUS_OVERLAY_HEIGHT = 28
@@ -742,6 +843,8 @@ export interface HelloResponse {
     /** Larger sizes whose fonts hold digits only, for a widget whose
      *  text is a number (`value`). */
     digit_font_sizes?: number[]
+    /** The device takes the layout's `stale_s`. */
+    stale_s?: boolean
   }
   widgets: Record<string, { fields: string[] }>
   active_layout_name?: string
