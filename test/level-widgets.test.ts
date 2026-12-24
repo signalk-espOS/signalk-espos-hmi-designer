@@ -9,7 +9,7 @@ import type {
   TrendWidget,
   Widget
 } from '../webapp/src/schema'
-import { fillDisplay } from '../webapp/src/api'
+import { fillDisplay, fillRestoredDisplay } from '../webapp/src/api'
 import {
   bindsOf,
   siblingBinds,
@@ -220,6 +220,24 @@ describe('fillDisplay', () => {
       offset: 0,
       decimals: 2
     })
+  })
+})
+
+describe('fillRestoredDisplay', () => {
+  const d = { unit: 'kn', scale: 1.94384, offset: 0, decimals: 2 }
+  it('keeps a unit and scale written on purpose', () => {
+    expect(fillRestoredDisplay({ unit: 'm/s', scale: 1 }, d)).toEqual({
+      unit: 'm/s',
+      scale: 1,
+      offset: 0,
+      decimals: 2
+    })
+  })
+  it('fills a block without a scale like fillDisplay', () => {
+    expect(fillRestoredDisplay({ unit: 'm/s' }, d)).toEqual(
+      fillDisplay({ unit: 'm/s' }, d)
+    )
+    expect(fillRestoredDisplay(undefined, d)).toEqual(d)
   })
 })
 

@@ -606,6 +606,22 @@ export function fillDisplay(
   }
 }
 
+/** fillDisplay for a layout coming back from a save: a block with a unit
+ *  and a scale was written on purpose (an import, the inspector), so only
+ *  what it leaves out is filled. A unit with the server's scale would
+ *  mislabel the reading. */
+export function fillRestoredDisplay(
+  cur: DisplayConfig | undefined,
+  d: DisplayDefaults
+): DisplayConfig {
+  if (!cur || !cur.unit || cur.scale === undefined) return fillDisplay(cur, d)
+  return {
+    ...cur,
+    offset: cur.offset ?? 0,
+    decimals: cur.decimals ?? d.decimals
+  }
+}
+
 export function deriveDisplayDefaults(meta: PathMeta): DisplayDefaults | null {
   if (!meta.displayUnits) return null
   const du = meta.displayUnits

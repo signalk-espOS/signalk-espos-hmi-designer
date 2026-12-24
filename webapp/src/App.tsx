@@ -80,6 +80,7 @@ import {
   type DisplayDefaults,
   deviceLabel,
   fillDisplay,
+  fillRestoredDisplay,
   checkServerAccess,
   fetchDevices,
   isServerAccessEntry,
@@ -1631,6 +1632,13 @@ export function App(): React.JSX.Element {
     }
   }
 
+  // Counts adoptions, so a unit fill fetched for one layout does not land
+  // in the next; a plain edit leaves it alone.
+  const adoptions = useRef(0)
+  // The latest Generate or file import: an older one still waiting on
+  // the server gives way to it.
+  const replaceReq = useRef(0)
+
   // Zones, descriptions and the displayUnits prefill for every bind in
   // a layout, keyed by the bind string. Extended binds take the meta of
   // the leaf they reach into, resolved against `knownPaths`.
@@ -1641,6 +1649,7 @@ export function App(): React.JSX.Element {
     fillUnits = true
   ): void => {
     const known = new Set(knownPaths)
+    const adoption = adoptions.current
     for (const scr of l.screens) {
       for (const w of scr.widgets) {
         for (const p of bindsOf(w)) {
@@ -1672,7 +1681,7 @@ export function App(): React.JSX.Element {
             // before the user set unitsPreferences in SK) have raw
             // values and no `display` block. Patch those in here
             // without overwriting user-edited fields.
-            if (!fillUnits) return
+            if (!fillUnits || adoptions.current !== adoption) return
             const d = deriveDisplayDefaults(meta)
             if (!d) return
             setScreens((prev) =>
@@ -1682,31 +1691,14 @@ export function App(): React.JSX.Element {
                   if (w0.id !== widId) return w0
                   const wid =
                     w0.type === 'trend' && w0.bind2 === p
-                      ? { ...w0, display2: fillDisplay(w0.display2, d) }
+                      ? { ...w0, display2: fillRestoredDisplay(w0.display2, d) }
                       : w0
                   if (wid.type === 'bargroup') {
-                    const bars2 = wid.bars.map((b) => {
-                      if (b.bind !== p) return b
-                      const cur = b.display ?? {}
-                      return {
-                        ...b,
-                        display: {
-                          unit: cur.unit && cur.unit !== '' ? cur.unit : d.unit,
-                          scale:
-                            cur.scale !== undefined && cur.scale !== 1
-                              ? cur.scale
-                              : d.scale,
-                          offset:
-                            cur.offset !== undefined && cur.offset !== 0
-                              ? cur.offset
-                              : d.offset,
-                          decimals:
-                            cur.decimals !== undefined && cur.decimals !== 1
-                              ? cur.decimals
-                              : d.decimals
-                        }
-                      }
-                    })
+                    const bars2 = wid.bars.map((b) =>
+                      b.bind !== p
+                        ? b
+                        : { ...b, display: fillRestoredDisplay(b.display, d) }
+                    )
                     return { ...wid, bars: bars2 }
                   }
                   if (
@@ -1725,24 +1717,9 @@ export function App(): React.JSX.Element {
                   // a bind set without it matching `p` if user
                   // changed it before the fetch resolved.
                   if ((wid as { bind?: string }).bind !== p) return wid
-                  const cur = wid.display ?? {}
                   return {
                     ...wid,
-                    display: {
-                      unit: cur.unit && cur.unit !== '' ? cur.unit : d.unit,
-                      scale:
-                        cur.scale !== undefined && cur.scale !== 1
-                          ? cur.scale
-                          : d.scale,
-                      offset:
-                        cur.offset !== undefined && cur.offset !== 0
-                          ? cur.offset
-                          : d.offset,
-                      decimals:
-                        cur.decimals !== undefined && cur.decimals !== 1
-                          ? cur.decimals
-                          : d.decimals
-                    }
+                    display: fillRestoredDisplay(wid.display, d)
                   } as Widget
                 })
               }))
@@ -1761,6 +1738,7 @@ export function App(): React.JSX.Element {
   // the fields that look like defaults.
   const adoptLayout = (raw: Layout, keepUnits = false): void => {
     layoutOps.current++
+    adoptions.current++
     const l = migrateLayout(raw)
     setScreens(
       l.screens.length > 0
@@ -1855,6 +1833,19 @@ export function App(): React.JSX.Element {
 
   const onImportFile = async (file: File): Promise<void> => {
     setFileMsg(null)
+    // Taken before the file is read: an edit, a Clear, another import or
+    // a new display meanwhile wins over this one.
+    const startOps = layoutOps.current
+    const startTarget = targetRef.current
+    const req = ++replaceReq.current
+    const changed = (): string | null =>
+      replaceReq.current !== req
+        ? 'another import or generation came after it'
+        : layoutOps.current !== startOps
+          ? 'the layout changed meanwhile'
+          : targetRef.current !== startTarget
+            ? 'the display changed meanwhile'
+            : null
     try {
       const text = await file.text()
       const json: unknown = JSON.parse(text)
@@ -1868,8 +1859,6 @@ export function App(): React.JSX.Element {
         if (r.source === 'SKip') {
           // SKip shows a reading in the server's unit once it knows it,
           // so the import asks the server too.
-          const startOps = layoutOps.current
-          const startTarget = targetRef.current
           const wanted = [
             ...new Set(r.screens.flatMap((sc) => sc.widgets.flatMap(bindsOf)))
           ]
@@ -1885,15 +1874,12 @@ export function App(): React.JSX.Element {
               if (d && p !== undefined) units.set(p, d)
             })
           }
-          if (layoutOps.current !== startOps) {
-            setFileMsg('import: dropped, the layout changed meanwhile')
-            return
-          }
-          if (targetRef.current !== startTarget) {
-            setFileMsg('import: dropped, the display changed meanwhile')
-            return
-          }
           r = importKip(json, { ...opts, units: (p) => units.get(p) })
+        }
+        const why = changed()
+        if (why) {
+          setFileMsg(`import: dropped, ${why}`)
+          return
         }
         if (r.screens.length === 0)
           throw new Error(
@@ -1923,6 +1909,11 @@ export function App(): React.JSX.Element {
       const parsed = json as Layout
       if (parsed.schema !== 1 || !Array.isArray(parsed.screens)) {
         throw new Error('not a valid layout (schema 1 with screens[])')
+      }
+      const why = changed()
+      if (why) {
+        setFileMsg(`import: dropped, ${why}`)
+        return
       }
       adoptLayout(parsed)
       setFileMsg(`imported ${file.name}`)
@@ -2203,6 +2194,7 @@ export function App(): React.JSX.Element {
   const generateFromServer = async (): Promise<void> => {
     const startOps = layoutOps.current
     const startTarget = targetRef.current
+    const req = ++replaceReq.current
     setFileMsg('generate: reading units from the server…')
     const wanted = generateMetaPaths(pathInfo)
     const meta = new Map<string, PathMeta>()
@@ -2229,6 +2221,10 @@ export function App(): React.JSX.Element {
     }
     // Any change to the pages while the units were read wins over this.
     const now = layoutDocRef.current
+    if (replaceReq.current !== req) {
+      setFileMsg('generate: dropped, an import or generation came after it')
+      return
+    }
     if (layoutOps.current !== startOps) {
       setFileMsg('generate: dropped, the layout changed meanwhile')
       return
