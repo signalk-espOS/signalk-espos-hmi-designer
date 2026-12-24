@@ -662,19 +662,34 @@ export function App(): React.JSX.Element {
       widgets: []
     }
 
+  // Counts the user's changes to the pages (an edit, a page added, moved,
+  // renamed or removed, a Load, Import, Clear or Generate), so a generation
+  // that waited on the server can tell whether one came in between; a unit
+  // prefill from the server does not count.
+  const layoutOps = useRef(0)
+  const editScreens: typeof setScreens = (update) => {
+    layoutOps.current++
+    setScreens(update)
+  }
+
   // Replace the active screen with a new value. Helper because every
   // legacy site that did setScreen((prev) => ...) now needs to splice
   // into the screens array at activeIdx.
-  const setScreen = (update: Screen | ((prev: Screen) => Screen)): void => {
-    setScreens((prev) => {
-      const cur = prev[activeIdx] ?? prev[0]
-      if (!cur) return prev
-      const next = typeof update === 'function' ? update(cur) : update
-      const out = [...prev]
-      out[activeIdx] = next
-      return out
-    })
-  }
+  const onActiveScreen =
+    (set: typeof setScreens) =>
+    (update: Screen | ((prev: Screen) => Screen)): void => {
+      set((prev) => {
+        const cur = prev[activeIdx] ?? prev[0]
+        if (!cur) return prev
+        const next = typeof update === 'function' ? update(cur) : update
+        const out = [...prev]
+        out[activeIdx] = next
+        return out
+      })
+    }
+  const setScreen = onActiveScreen(editScreens)
+  // The server's units filled into a bind: not the user's change.
+  const prefillScreen = onActiveScreen(setScreens)
   const [pathZones, setPathZones] = useState<Map<string, MetaZone[]>>(
     () => new Map()
   )
@@ -1048,7 +1063,7 @@ export function App(): React.JSX.Element {
   /* ---- screen management ---- */
 
   const addScreen = (): void => {
-    setScreens((prev) => {
+    editScreens((prev) => {
       const taken = new Set(prev.map((s) => s.id))
       let n = prev.length + 1
       let id = `screen${n}`
@@ -1070,7 +1085,7 @@ export function App(): React.JSX.Element {
   // By id: a confirmed delete runs after later renders may have
   // reordered the tabs, so the index is resolved from current state.
   const removeScreen = (id: string): void => {
-    setScreens((prev) => {
+    editScreens((prev) => {
       const idx = prev.findIndex((x) => x.id === id)
       if (idx < 0 || prev.length <= 1) return prev // keep at least one
       const next = prev.filter((_, i) => i !== idx)
@@ -1090,7 +1105,7 @@ export function App(): React.JSX.Element {
   // doesn't visibly switch tabs when the user only meant to reorder.
   const reorderScreens = (fromIdx: number, toIdx: number): void => {
     if (fromIdx === toIdx) return
-    setScreens((prev) => arrayMove(prev, fromIdx, toIdx))
+    editScreens((prev) => arrayMove(prev, fromIdx, toIdx))
     setActiveIdx((cur) => {
       if (cur === fromIdx) return toIdx
       // Active was between from and to; shift by one in the right
@@ -1121,7 +1136,7 @@ export function App(): React.JSX.Element {
   }
 
   const renameScreen = (idx: number, title: string): void => {
-    setScreens((prev) => {
+    editScreens((prev) => {
       const cur = prev[idx]
       if (!cur) return prev
       const out = [...prev]
@@ -1270,7 +1285,7 @@ export function App(): React.JSX.Element {
       }
       const d = deriveDisplayDefaults(meta)
       if (!d) return
-      setScreen((prev) => ({
+      prefillScreen((prev) => ({
         ...prev,
         widgets: prev.widgets.map((w) => {
           // The bind may have been changed again before this fetch resolved.
@@ -1342,7 +1357,7 @@ export function App(): React.JSX.Element {
       // Only fills empty/default fields, never a user-set value.
       const d = deriveDisplayDefaults(meta)
       if (!d) return
-      setScreen((prev) => ({
+      prefillScreen((prev) => ({
         ...prev,
         widgets: prev.widgets.map((wid) => {
           if (wid.id !== id || wid.type !== 'bargroup') return wid
@@ -1740,10 +1755,6 @@ export function App(): React.JSX.Element {
   // Replaces the entire designer state (screens + statusOverlay) with
   // a loaded Layout. Also re-fetches zones for every bound path so
   // colors appear immediately.
-  // Counts the operations that replace the layout (Load, Import, Clear,
-  // Generate), so a generation that waited on the server can tell whether
-  // one came in between; a unit prefill does not count.
-  const layoutOps = useRef(0)
   // `keepUnits`: the layout's display blocks were written on purpose (an
   // import, a generated layout), so the server's units must not fill in
   // the fields that look like defaults.
@@ -2174,7 +2185,7 @@ export function App(): React.JSX.Element {
       setFileMsg('generate: none of the paths is one the generator knows')
       return
     }
-    // A Clear, Load or Import while the units were read wins over this.
+    // Any change to the pages while the units were read wins over this.
     const now = layoutDocRef.current
     if (layoutOps.current !== startOps) {
       setFileMsg('generate: dropped, the layout changed meanwhile')
@@ -2498,7 +2509,7 @@ export function App(): React.JSX.Element {
               const mode = e.target.value as TabStripMode
               setTabStrip(mode)
               if (mode === 'fixed' && showTabStrip) {
-                setScreens((prev) => fitStreams(prev, fixedStripPageH))
+                editScreens((prev) => fitStreams(prev, fixedStripPageH))
               }
             }}
           >
@@ -2953,7 +2964,7 @@ export function App(): React.JSX.Element {
                     const on = e.target.checked
                     setStatusOverlay(on)
                     if (on) {
-                      setScreens((prev) =>
+                      editScreens((prev) =>
                         fitStreams(
                           prev,
                           displayH - STATUS_OVERLAY_HEIGHT - tabStripSpace
