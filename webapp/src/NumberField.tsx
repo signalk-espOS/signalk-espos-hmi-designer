@@ -12,6 +12,7 @@ export function NumberField(props: {
   value: number
   onChange: (v: number) => void
   title?: string
+  'aria-label'?: string
   className?: string
   style?: React.CSSProperties
   min?: number
@@ -37,6 +38,7 @@ export function NumberField(props: {
       className={props.className}
       style={props.style}
       title={props.title}
+      aria-label={props['aria-label']}
       value={draft}
       onChange={(e) => {
         const txt = e.target.value

@@ -277,6 +277,68 @@ export const KIND_INFO: Record<WidgetKind, KindInfo> = {
       </>
     ),
     keywords: 'chart map plotter ais targets navigation position'
+  },
+  position: {
+    name: 'Position',
+    icon: svg(
+      <>
+        <path d="M12 21s-6-6-6-11a6 6 0 0 1 12 0c0 5-6 11-6 11z" />
+        <circle cx="12" cy="10" r="2" />
+      </>
+    ),
+    keywords: 'position latitude longitude gps lat lon waypoint'
+  },
+  clock: {
+    name: 'Clock',
+    icon: svg(
+      <>
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 8v4l3 2" />
+      </>
+    ),
+    keywords: 'clock time date utc local'
+  },
+  horizon: {
+    name: 'Horizon',
+    icon: svg(
+      <>
+        <circle cx="12" cy="12" r="8" />
+        <path d="M4.5 14l15-4M9 12h6" />
+      </>
+    ),
+    keywords: 'horizon attitude roll pitch heel trim artificial'
+  },
+  select: {
+    name: 'Choice',
+    icon: svg(
+      <>
+        <rect x="2" y="8" width="6" height="8" rx="1.5" />
+        <rect x="9" y="8" width="6" height="8" rx="1.5" />
+        <rect x="16" y="8" width="6" height="8" rx="1.5" />
+        <path d="M11 12h2" />
+      </>
+    ),
+    keywords: 'select choice mode buttons segmented options put'
+  },
+  timer: {
+    name: 'Start timer',
+    icon: svg(
+      <>
+        <circle cx="12" cy="13" r="7" />
+        <path d="M12 13V9M10 3h4M18 6l1.5-1.5" />
+      </>
+    ),
+    keywords: 'timer race start countdown regatta stopwatch'
+  },
+  alert: {
+    name: 'Alert tile',
+    icon: svg(
+      <>
+        <path d="M12 4l9 16H3z" />
+        <path d="M12 10v4M12 17v.5" />
+      </>
+    ),
+    keywords: 'alert alarm notification warning state bilge'
   }
 }
 
