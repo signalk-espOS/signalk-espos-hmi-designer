@@ -614,7 +614,9 @@ export function fillRestoredDisplay(
   cur: DisplayConfig | undefined,
   d: DisplayDefaults
 ): DisplayConfig {
-  if (!cur || !cur.unit || cur.scale === undefined) return fillDisplay(cur, d)
+  // an empty unit with a scale is a unitless reading, chosen as such
+  if (!cur || cur.unit === undefined || cur.scale === undefined)
+    return fillDisplay(cur, d)
   return {
     ...cur,
     offset: cur.offset ?? 0,

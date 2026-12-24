@@ -233,6 +233,12 @@ describe('fillRestoredDisplay', () => {
       decimals: 2
     })
   })
+  it('keeps an empty unit with a scale, a unitless reading', () => {
+    expect(fillRestoredDisplay({ unit: '', scale: 1 }, d)).toMatchObject({
+      unit: '',
+      scale: 1
+    })
+  })
   it('fills a block without a scale like fillDisplay', () => {
     expect(fillRestoredDisplay({ unit: 'm/s' }, d)).toEqual(
       fillDisplay({ unit: 'm/s' }, d)

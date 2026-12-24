@@ -199,6 +199,7 @@ function dashboardsOf(json: unknown): {
   si: boolean
   grid: number
   list: Dashboard[]
+  datasets: Map<string, unknown>
 } {
   let raw: unknown[]
   if (
@@ -233,11 +234,17 @@ function dashboardsOf(json: unknown): {
         : `Dashboard ${i + 1}`,
     nodes: Array.isArray(d.configuration) ? d.configuration.filter(isObj) : []
   }))
+  // KIP 11 and later keep a chart's path in app.dataSets, named by the
+  // chart's datasetUUID.
+  const datasets = new Map<string, unknown>()
+  for (const ds of Array.isArray(app?.dataSets) ? app.dataSets : [])
+    if (isObj(ds) && typeof ds.uuid === 'string') datasets.set(ds.uuid, ds.path)
   return {
     source,
     si: version !== undefined && version >= 22,
     grid: version === 11 ? KIP_GRID_V11 : KIP_GRID,
-    list
+    list,
+    datasets
   }
 }
 
@@ -289,6 +296,14 @@ function leaves(
 /** A KIP path as a self path, or null for another vessel's, none, or a
  *  member of an object (SKip's navigation.attitude#/roll), which a panel
  *  cannot subscribe to. */
+/** The paths the panel's wind dial reads, by KIP's name for each. */
+const WIND_PATHS: ReadonlyArray<readonly [string, string]> = [
+  ['appWindAngle', 'environment.wind.angleApparent'],
+  ['appWindSpeed', 'environment.wind.speedApparent'],
+  ['trueWindAngle', 'environment.wind.angleTrueWater'],
+  ['trueWindSpeed', 'environment.wind.speedTrue']
+]
+
 export function kipPath(p: unknown): string | null {
   if (typeof p !== 'string') return null
   let s = p.trim()
@@ -349,7 +364,8 @@ function convert(
   node: Obj,
   si: boolean,
   can: (k: WidgetKind) => boolean,
-  units: ((path: string) => KipUnits | undefined) | undefined
+  units: ((path: string) => KipUnits | undefined) | undefined,
+  datasets: ReadonlyMap<string, unknown> = new Map()
 ): Converted {
   const input = isObj(node.input) ? node.input : {}
   const wp = isObj(input.widgetProperties) ? input.widgetProperties : {}
@@ -549,6 +565,16 @@ function convert(
     case 'widget-windsteer':
     case 'widget-racesteer':
       if (!can('wind')) return none('the display has no wind instrument')
+      // the dial reads these paths itself; a source chosen in KIP is lost
+      for (const [k, own] of WIND_PATHS) {
+        const raw = slot(k)?.path
+        if (
+          typeof raw === 'string' &&
+          raw.trim() !== '' &&
+          kipPath(raw) !== own
+        )
+          notes.push(`reads ${own}, not ${raw}`)
+      }
       return one({ type: 'wind', label: name || 'Wind' })
     case 'widget-heel-gauge':
     case 'widget-horizon':
@@ -562,7 +588,12 @@ function convert(
       if (!can('chart')) return none('the display has no chart')
       return one({ type: 'chart', label: name || 'Chart' })
     case 'widget-data-chart': {
-      const path = kipPath(cfg.datachartPath)
+      const path = kipPath(
+        cfg.datachartPath ??
+          (typeof cfg.datasetUUID === 'string'
+            ? datasets.get(cfg.datasetUUID)
+            : undefined)
+      )
       if (!path) return none('no path set')
       if (!can('trend')) return none('the display has no trend')
       const per: Record<string, number> = { second: 1, minute: 60, hour: 3600 }
@@ -729,7 +760,7 @@ export function importKip(
   json: unknown,
   opts: KipImportOptions
 ): KipImportResult {
-  const { source, si, grid, list } = dashboardsOf(json)
+  const { source, si, grid, list, datasets } = dashboardsOf(json)
   const can = (k: WidgetKind): boolean => opts.kinds.has(k)
   const screens: Screen[] = []
   const skipped: KipSkip[] = []
@@ -748,7 +779,7 @@ export function importKip(
   for (const d of list) {
     const widgets: Widget[] = []
     for (const leaf of leaves(d.nodes, WHOLE, grid, grid)) {
-      const r = convert(leaf.node, si, can, opts.units)
+      const r = convert(leaf.node, si, can, opts.units, datasets)
       if (r.reason !== undefined) {
         skipped.push({ dashboard: d.name, widget: r.name, reason: r.reason })
         continue

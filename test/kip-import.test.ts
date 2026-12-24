@@ -270,6 +270,56 @@ describe('importKip', () => {
     ])
   })
 
+  it('names a wind source the dial does not read', () => {
+    const r = importKip(
+      kip(12, [
+        node('widget-wind-steer', {
+          paths: {
+            appWindAngle: { path: 'self.environment.wind.angleApparent' },
+            trueWindAngle: { path: 'self.environment.wind.angleTrueGround' }
+          }
+        })
+      ]),
+      opts
+    )
+    expect(widgets(r).map((w) => w.type)).toEqual(['wind'])
+    expect(r.partial).toEqual([
+      {
+        dashboard: 'Helm',
+        widget: 'widget-wind-steer',
+        reason:
+          'reads environment.wind.angleTrueWater, not self.environment.wind.angleTrueGround'
+      }
+    ])
+  })
+
+  it('finds a chart path in the dataset it names', () => {
+    const r = importKip(
+      {
+        app: {
+          configVersion: 11,
+          dataSets: [
+            { uuid: 'ds1', path: 'self.environment.wind.speedApparent' }
+          ]
+        },
+        dashboards: [
+          {
+            name: 'Helm',
+            configuration: [
+              node('widget-data-chart', { datasetUUID: 'ds1' }),
+              node('widget-data-chart', { datasetUUID: 'gone' })
+            ]
+          }
+        ]
+      },
+      opts
+    )
+    expect(widgets(r)).toMatchObject([
+      { type: 'trend', bind: 'environment.wind.speedApparent' }
+    ])
+    expect(r.skipped[0]?.reason).toBe('no path set')
+  })
+
   it('leaves out kinds the display lacks', () => {
     const r = importKip(
       kip(12, [

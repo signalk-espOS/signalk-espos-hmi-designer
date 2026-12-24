@@ -2174,6 +2174,17 @@ export function App(): React.JSX.Element {
   const targetKey = `${displayW}x${fixedStripPageH}:${availableKinds.join(',')}`
   const targetRef = useRef(targetKey)
   targetRef.current = targetKey
+  // What a generation reads, as of the last render: a confirmation runs
+  // the callback of the render that opened it.
+  const genInputs = {
+    key: targetKey,
+    pageW: displayW,
+    pageH: fixedStripPageH,
+    kinds: availableKinds,
+    paths: pathInfo
+  }
+  const genInputsRef = useRef(genInputs)
+  genInputsRef.current = genInputs
 
   // A first layout from what the server has; it replaces the pages, so
   // it asks first, like Load and Clear.
@@ -2193,10 +2204,11 @@ export function App(): React.JSX.Element {
 
   const generateFromServer = async (): Promise<void> => {
     const startOps = layoutOps.current
-    const startTarget = targetRef.current
+    const gen = genInputsRef.current
+    const startTarget = gen.key
     const req = ++replaceReq.current
     setFileMsg('generate: reading units from the server…')
-    const wanted = generateMetaPaths(pathInfo)
+    const wanted = generateMetaPaths(gen.paths)
     const meta = new Map<string, PathMeta>()
     // A few at a time: a boat can list a hundred readings.
     for (let i = 0; i < wanted.length; i += 8) {
@@ -2209,10 +2221,10 @@ export function App(): React.JSX.Element {
         if (m && p !== undefined) meta.set(p, m)
       })
     }
-    const { screens: made, skipped } = generateScreens(pathInfo, {
-      pageW: displayW,
-      pageH: fixedStripPageH,
-      kinds: new Set(availableKinds),
+    const { screens: made, skipped } = generateScreens(gen.paths, {
+      pageW: gen.pageW,
+      pageH: gen.pageH,
+      kinds: new Set(gen.kinds),
       meta: (p) => meta.get(p)
     })
     if (made.length === 0) {
