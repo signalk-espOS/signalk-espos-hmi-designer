@@ -401,6 +401,9 @@ describe('importKip', () => {
     expect(wind('knots', 'm/s').partial.map((p) => p.reason)).toEqual([
       'true wind speed shown in kn, not m/s'
     ])
+    expect(wind('knots', 'furlongs').partial.map((p) => p.reason)).toEqual([
+      'true wind speed shown in kn, not furlongs'
+    ])
   })
 
   it('finds a chart path in the dataset it names', () => {

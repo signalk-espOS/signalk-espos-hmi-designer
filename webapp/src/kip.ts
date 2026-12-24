@@ -610,6 +610,9 @@ function convert(
               'environment.wind.speedApparent'
             ).display
           : undefined
+        // Only compared, never shown: its own fallback notice would
+        // name a conversion the dial does not make.
+        const kept = notes.length
         const tru = slot('trueWindSpeed')
           ? shown(
               'trueWindSpeed',
@@ -618,10 +621,11 @@ function convert(
               'environment.wind.speedTrue'
             ).display
           : undefined
+        notes.length = kept
         // the dial has one speed format for both winds
         if (app && tru && (app.unit !== tru.unit || app.scale !== tru.scale))
           notes.push(
-            `true wind speed shown in ${app.unit || "Signal K's unit"}, not ${tru.unit || "Signal K's unit"}`
+            `true wind speed shown in ${app.unit || "Signal K's unit"}, not ${tru.unit || String(slot('trueWindSpeed')?.convertUnitTo ?? '')}`
           )
         return one({
           type: 'wind',
