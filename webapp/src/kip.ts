@@ -199,7 +199,7 @@ function dashboardsOf(json: unknown): {
   si: boolean
   grid: number
   list: Dashboard[]
-  datasets: Map<string, unknown>
+  datasets: Map<string, Obj>
 } {
   let raw: unknown[]
   if (
@@ -236,9 +236,9 @@ function dashboardsOf(json: unknown): {
   }))
   // KIP 11 and later keep a chart's path in app.dataSets, named by the
   // chart's datasetUUID.
-  const datasets = new Map<string, unknown>()
+  const datasets = new Map<string, Obj>()
   for (const ds of Array.isArray(app?.dataSets) ? app.dataSets : [])
-    if (isObj(ds) && typeof ds.uuid === 'string') datasets.set(ds.uuid, ds.path)
+    if (isObj(ds) && typeof ds.uuid === 'string') datasets.set(ds.uuid, ds)
   return {
     source,
     si: version !== undefined && version >= 22,
@@ -365,7 +365,7 @@ function convert(
   si: boolean,
   can: (k: WidgetKind) => boolean,
   units: ((path: string) => KipUnits | undefined) | undefined,
-  datasets: ReadonlyMap<string, unknown> = new Map()
+  datasets: ReadonlyMap<string, Obj> = new Map()
 ): Converted {
   const input = isObj(node.input) ? node.input : {}
   const wp = isObj(input.widgetProperties) ? input.widgetProperties : {}
@@ -487,22 +487,12 @@ function convert(
         ...tint
       })
     }
+    // Both show a text value, which a label here cannot: it shows
+    // numbers only.
     case 'widget-text':
-    case 'widget-multi-state-switch': {
-      const k = sel === 'widget-text' ? 'stringPath' : 'controlPath'
-      const path = pathOf(k)
-      if (!path) return missing(k)
-      if (!can('label')) return none('the display has no label')
-      // KIP's multi-state switch also PUTs a state; here it only shows one
-      if (sel === 'widget-multi-state-switch')
-        notes.push('shows the state only: choosing one is not taken over')
-      return one({
-        type: 'label',
-        label: name || labelOf(path),
-        bind: path,
-        ...tint
-      })
-    }
+      return none('a text reading has no widget here')
+    case 'widget-multi-state-switch':
+      return none('a multi-state switch has no widget here')
     case 'widget-label':
       if (!can('label')) return none('the display has no label')
       return one({ type: 'label', label: name || 'Label', ...tint })
@@ -587,20 +577,37 @@ function convert(
       return one({ type: 'heel', label: name || 'Heel' })
     case 'widget-autopilot':
       if (!can('autopilot')) return none('the display has no autopilot')
+      {
+        // the panel steers the server's default pilot over the v2 API
+        const ap = isObj(cfg.autopilot) ? cfg.autopilot : {}
+        const inst = ap.instanceId
+        if (typeof inst === 'string' && inst !== '' && inst !== '_default')
+          notes.push(`steers the default autopilot, not "${inst}"`)
+        if (ap.apiVersion === 'v1')
+          notes.push('uses the v2 autopilot API, where KIP used v1')
+      }
       return one({ type: 'autopilot', label: name || 'Autopilot' })
     case 'widget-freeboardsk':
       if (!can('chart')) return none('the display has no chart')
       return one({ type: 'chart', label: name || 'Chart' })
     case 'widget-data-chart': {
-      const path =
-        kipPath(cfg.datachartPath) ??
-        (typeof cfg.datasetUUID === 'string'
-          ? kipPath(datasets.get(cfg.datasetUUID))
-          : null)
+      const ds =
+        typeof cfg.datasetUUID === 'string'
+          ? datasets.get(cfg.datasetUUID)
+          : undefined
+      const path = kipPath(cfg.datachartPath) ?? kipPath(ds?.path)
       if (!path) return none('no path set')
       if (!can('trend')) return none('the display has no trend')
-      const per: Record<string, number> = { second: 1, minute: 60, hour: 3600 }
-      const span = (num(cfg.period) ?? 10) * (per[String(cfg.timeScale)] ?? 60)
+      const per: Record<string, number> = {
+        second: 1,
+        minute: 60,
+        hour: 3600,
+        day: 86400
+      }
+      // a chart on a dataset takes its window from the dataset
+      const period = num(cfg.period) ?? num(ds?.period) ?? 10
+      const scale = String(cfg.timeScale ?? ds?.timeScaleFormat ?? '')
+      const span = period * (per[scale] ?? 60)
       return one({
         type: 'trend',
         label: name || labelOf(path),

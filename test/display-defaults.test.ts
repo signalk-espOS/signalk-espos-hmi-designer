@@ -68,6 +68,8 @@ describe('deriveDisplayDefaults', () => {
     for (const formula of [
       'Math.log(value) * 10',
       'value * value',
+      'value + value * (value - 1) * (value - 2)',
+      'value - value',
       'value / 0',
       '1 / value',
       'value +'

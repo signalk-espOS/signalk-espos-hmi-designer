@@ -649,69 +649,80 @@ function decimalsFromFormat(fmt: string | undefined): number {
 export function parseFormula(
   formula: string
 ): { scale: number; offset: number } | null {
-  const at = (v: number): number | null => evalLinear(formula, v)
-  const f0 = at(0)
-  const f1 = at(1)
-  const f2 = at(2)
-  if (f0 === null || f1 === null || f2 === null) return null
-  const scale = f1 - f0
-  if (
-    !(scale !== 0) ||
-    Math.abs(f2 - f0 - 2 * scale) > 1e-9 * Math.max(1, Math.abs(scale))
-  )
-    return null
+  const r = affine(formula)
+  if (!r || r.a === 0) return null
   // twelve digits drop the float noise of 1 - 273.15 + 273.15
   const tidy = (x: number): number => Number(x.toPrecision(12)) + 0
-  return { scale: tidy(scale), offset: tidy(f0) }
+  return { scale: tidy(r.a), offset: tidy(r.b) }
 }
 
-// Numbers, `value`, + - * / and parentheses: what a unit conversion
-// needs, without running the server's text as code.
-function evalLinear(src: string, value: number): number | null {
+// `a * value + b` for numbers, `value`, + - * / and parentheses: a
+// product of two terms in value, or a division by one, is no unit
+// conversion and fails, as does anything else, without running the
+// server's text as code.
+interface Affine {
+  a: number
+  b: number
+}
+function affine(src: string): Affine | null {
   const toks = src.match(
     /\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|value\b|[-+*/()])/gy
   )
   if (!toks || toks.join('').trim() !== src.trim()) return null
   const t = toks.map((x) => x.trim())
   let i = 0
-  const expr = (): number | null => {
-    let a = term()
-    while (a !== null && (t[i] === '+' || t[i] === '-')) {
-      const op = t[i++]
-      const b = term()
-      if (b === null) return null
-      a = op === '+' ? a + b : a - b
+  const expr = (): Affine | null => {
+    let x = term()
+    while (x !== null && (t[i] === '+' || t[i] === '-')) {
+      const sign = t[i++] === '+' ? 1 : -1
+      const y = term()
+      if (y === null) return null
+      x = { a: x.a + sign * y.a, b: x.b + sign * y.b }
     }
-    return a
+    return x
   }
-  const term = (): number | null => {
-    let a = unary()
-    while (a !== null && (t[i] === '*' || t[i] === '/')) {
+  const term = (): Affine | null => {
+    let x = unary()
+    while (x !== null && (t[i] === '*' || t[i] === '/')) {
       const op = t[i++]
-      const b = unary()
-      if (b === null || (op === '/' && b === 0)) return null
-      a = op === '*' ? a * b : a / b
+      const y = unary()
+      if (y === null) return null
+      if (op === '*') {
+        if (x.a !== 0 && y.a !== 0) return null
+        x =
+          x.a === 0
+            ? { a: x.b * y.a, b: x.b * y.b }
+            : { a: x.a * y.b, b: x.b * y.b }
+      } else {
+        if (y.a !== 0 || y.b === 0) return null
+        x = { a: x.a / y.b, b: x.b / y.b }
+      }
     }
-    return a
+    return x
   }
-  const unary = (): number | null => {
+  const unary = (): Affine | null => {
     if (t[i] === '-' || t[i] === '+') {
       const neg = t[i++] === '-'
-      const a = unary()
-      return a === null ? null : neg ? -a : a
+      const x = unary()
+      return x === null ? null : neg ? { a: -x.a, b: -x.b } : x
     }
     const tok = t[i++]
     if (tok === undefined) return null
-    if (tok === 'value') return value
+    if (tok === 'value') return { a: 1, b: 0 }
     if (tok === '(') {
-      const a = expr()
-      return t[i++] === ')' ? a : null
+      const x = expr()
+      return t[i++] === ')' ? x : null
     }
     const n = Number(tok)
-    return Number.isFinite(n) ? n : null
+    return Number.isFinite(n) ? { a: 0, b: n } : null
   }
   const r = expr()
-  return i === t.length && r !== null && Number.isFinite(r) ? r : null
+  return i === t.length &&
+    r !== null &&
+    Number.isFinite(r.a) &&
+    Number.isFinite(r.b)
+    ? r
+    : null
 }
 
 /** A cockpit panel the plugin found on the LAN via mDNS. */

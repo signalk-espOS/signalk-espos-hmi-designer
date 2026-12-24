@@ -334,7 +334,12 @@ describe('importKip', () => {
         app: {
           configVersion: 11,
           dataSets: [
-            { uuid: 'ds1', path: 'self.environment.wind.speedApparent' }
+            {
+              uuid: 'ds1',
+              path: 'self.environment.wind.speedApparent',
+              period: 1,
+              timeScaleFormat: 'day'
+            }
           ]
         },
         dashboards: [
@@ -350,7 +355,7 @@ describe('importKip', () => {
       opts
     )
     expect(widgets(r)).toMatchObject([
-      { type: 'trend', bind: 'environment.wind.speedApparent' }
+      { type: 'trend', bind: 'environment.wind.speedApparent', window_s: 86400 }
     ])
     expect(r.skipped[0]?.reason).toBe('no path set')
   })
@@ -510,12 +515,25 @@ describe('importKip', () => {
       displayName: 'Mode',
       paths: { controlPath: { path: 'self.steering.autopilot.state' } }
     })
-    const r = importKip(kip(12, [panel, multi]), opts)
-    expect(widgets(r).map((w) => w.type)).toEqual(['toggle', 'label'])
+    const text = node('widget-text', {
+      paths: { stringPath: { path: 'self.navigation.state' } }
+    })
+    const ap = node('widget-autopilot', {
+      autopilot: { instanceId: 'pypilot-2', apiVersion: 'v2' }
+    })
+    const r = importKip(kip(12, [panel, multi, text, ap]), {
+      ...opts,
+      kinds: new Set<WidgetKind>([...KINDS, 'autopilot'])
+    })
+    expect(widgets(r).map((w) => w.type)).toEqual(['toggle', 'autopilot'])
     expect(r.partial.map((k) => k.reason)).toEqual([
       'Deck: a numeric toggle, which a toggle here cannot send',
       'Other: no path of this vessel',
-      'shows the state only: choosing one is not taken over'
+      'steers the default autopilot, not "pypilot-2"'
+    ])
+    expect(r.skipped.map((k) => k.reason)).toEqual([
+      'a multi-state switch has no widget here',
+      'a text reading has no widget here'
     ])
   })
 
