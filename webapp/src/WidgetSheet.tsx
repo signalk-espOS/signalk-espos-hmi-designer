@@ -1,5 +1,5 @@
 import React, { useRef } from 'react'
-import { colorForZoneState, isNestedBind, type MetaZone } from './api'
+import { colorForZoneState, isNestedBind, withUnit, type MetaZone } from './api'
 import { NumberField, OptionalNumberField } from './NumberField'
 import { PathPicker } from './PathPicker'
 import type { PathInfo } from './pathSearch'
@@ -1063,10 +1063,7 @@ export function WidgetSheet(props: {
                     value={selected.display?.unit ?? ''}
                     onChange={(e) =>
                       updateWidget(selected.id, {
-                        display: {
-                          ...(selected.display ?? {}),
-                          unit: e.target.value
-                        }
+                        display: withUnit(selected.display, e.target.value)
                       })
                     }
                   />
@@ -1531,10 +1528,7 @@ export function WidgetSheet(props: {
                     value={selected.display?.unit ?? 'kn'}
                     onChange={(e) =>
                       updateWidget(selected.id, {
-                        display: {
-                          ...(selected.display ?? {}),
-                          unit: e.target.value
-                        }
+                        display: withUnit(selected.display, e.target.value)
                       })
                     }
                   />

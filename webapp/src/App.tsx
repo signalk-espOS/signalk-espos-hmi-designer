@@ -89,6 +89,7 @@ import {
   fetchServerDisplays,
   connectPanel,
   fetchPathMeta,
+  fetchPathMetaOrFail,
   fetchBrightness,
   fetchHello,
   fetchScreenshot,
@@ -585,6 +586,18 @@ function shortDeviceName(
 }
 
 /* ---------- the app ---------- */
+
+/** Names the readings whose server units could not be read, so they
+ *  can be checked or generated again once the server answers. */
+function unreadNote(unread: string[]): string {
+  if (unread.length === 0) return ''
+  return (
+    `; units not read from the server for ${unread.length}: ` +
+    unread.slice(0, 4).join(', ') +
+    (unread.length > 4 ? ` and ${unread.length - 4} more` : '') +
+    ', check them'
+  )
+}
 
 export function App(): React.JSX.Element {
   // Remember the last device the user actually talked to. The old
@@ -1304,8 +1317,10 @@ export function App(): React.JSX.Element {
     // bridge (which subjects by the literal bind string) still gets it
     // under the right key.
     const { skPath } = resolveBindPath(path, paths)
+    // A layout adopted meanwhile (a Load, an import) owns its units.
+    const adoption = adoptions.current
     void fetchPathMeta(skPath).then((meta) => {
-      if (!meta) return
+      if (!meta || adoptions.current !== adoption) return
       if (meta.zones && meta.zones.length > 0) {
         setPathZones((prev) => {
           const next = new Map(prev)
@@ -1375,8 +1390,10 @@ export function App(): React.JSX.Element {
     }))
     if (!bind) return
     const { skPath } = resolveBindPath(bind, paths)
+    // A layout adopted meanwhile (a Load, an import) owns its units.
+    const adoption = adoptions.current
     void fetchPathMeta(skPath).then((meta) => {
-      if (!meta) return
+      if (!meta || adoptions.current !== adoption) return
       if (meta.zones && meta.zones.length > 0) {
         setPathZones((prev) => {
           const next = new Map(prev)
@@ -1438,8 +1455,10 @@ export function App(): React.JSX.Element {
     updateWidget(id, { [field]: bind || undefined } as Partial<Widget>)
     if (!bind) return
     const { skPath } = resolveBindPath(bind, paths)
+    // A layout adopted meanwhile (a Load, an import) owns its units.
+    const adoption = adoptions.current
     void fetchPathMeta(skPath).then((meta) => {
-      if (!meta) return
+      if (!meta || adoptions.current !== adoption) return
       const zones = meta.zones
       if (zones && zones.length > 0)
         setPathZones((prev) => new Map(prev).set(bind, zones))
@@ -1894,17 +1913,32 @@ export function App(): React.JSX.Element {
           kinds: new Set(availableKinds)
         }
         let r = importKip(json, opts)
+        // readings whose server units could not be asked for
+        const unread: string[] = []
         if (r.source === 'SKip') {
           // SKip shows a reading in the server's unit once it knows it,
           // so the import asks the server too.
+          // A wind dial binds nothing but takes its speed unit too.
           const wanted = [
-            ...new Set(r.screens.flatMap((sc) => sc.widgets.flatMap(bindsOf)))
+            ...new Set(
+              r.screens.flatMap((sc) =>
+                sc.widgets.flatMap((w) => [
+                  ...bindsOf(w),
+                  ...fixedSourcesOf(w).map((f) => f.bind)
+                ])
+              )
+            )
           ]
           const units = new Map<string, DisplayDefaults>()
           for (let i = 0; i < wanted.length; i += 8) {
             const batch = wanted.slice(i, i + 8)
             const got = await Promise.all(
-              batch.map((p) => fetchPathMeta(p).catch(() => null))
+              batch.map((p) =>
+                fetchPathMetaOrFail(p).catch(() => {
+                  unread.push(p)
+                  return null
+                })
+              )
             )
             got.forEach((m, j) => {
               const p = batch[j]
@@ -1951,7 +1985,8 @@ export function App(): React.JSX.Element {
               : '') +
             (r.partial.length > 0
               ? `; in part ${r.partial.length}: ${few(r.partial)}`
-              : '')
+              : '') +
+            unreadNote(unread)
         )
         return
       }
@@ -2285,11 +2320,17 @@ export function App(): React.JSX.Element {
     setFileMsg('generate: reading units from the server…')
     const wanted = generateMetaPaths(gen.paths)
     const meta = new Map<string, PathMeta>()
+    const unread: string[] = []
     // A few at a time: a boat can list a hundred readings.
     for (let i = 0; i < wanted.length; i += 8) {
       const batch = wanted.slice(i, i + 8)
       const got = await Promise.all(
-        batch.map((p) => fetchPathMeta(p).catch(() => null))
+        batch.map((p) =>
+          fetchPathMetaOrFail(p).catch(() => {
+            unread.push(p)
+            return null
+          })
+        )
       )
       got.forEach((m, j) => {
         const p = batch[j]
@@ -2324,7 +2365,8 @@ export function App(): React.JSX.Element {
       `generated ${made.length} pages with ${count} widgets` +
         (skipped.length > 0
           ? `; no room for ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`
-          : '')
+          : '') +
+        unreadNote(unread)
     )
   }
 

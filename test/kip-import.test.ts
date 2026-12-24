@@ -378,6 +378,31 @@ describe('importKip', () => {
     ])
   })
 
+  it('says when the two wind speeds were shown in different units', () => {
+    const wind = (app: string, tru: string) =>
+      importKip(
+        kip(12, [
+          node('widget-wind-steer', {
+            paths: {
+              appWindSpeed: {
+                path: 'self.environment.wind.speedApparent',
+                convertUnitTo: app
+              },
+              trueWindSpeed: {
+                path: 'self.environment.wind.speedTrue',
+                convertUnitTo: tru
+              }
+            }
+          })
+        ]),
+        opts
+      )
+    expect(wind('knots', 'knots').partial).toEqual([])
+    expect(wind('knots', 'm/s').partial.map((p) => p.reason)).toEqual([
+      'true wind speed shown in kn, not m/s'
+    ])
+  })
+
   it('finds a chart path in the dataset it names', () => {
     const r = importKip(
       {

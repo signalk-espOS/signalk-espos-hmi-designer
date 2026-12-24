@@ -601,20 +601,34 @@ function convert(
         )
           notes.push(`reads ${own}, not ${raw}`)
       }
-      return one({
-        type: 'wind',
-        label: name || 'Wind',
-        ...(slot('appWindSpeed')
-          ? {
-              display: shown(
-                'appWindSpeed',
-                undefined,
-                false,
-                'environment.wind.speedApparent'
-              ).display
-            }
-          : {})
-      })
+      {
+        const app = slot('appWindSpeed')
+          ? shown(
+              'appWindSpeed',
+              undefined,
+              false,
+              'environment.wind.speedApparent'
+            ).display
+          : undefined
+        const tru = slot('trueWindSpeed')
+          ? shown(
+              'trueWindSpeed',
+              undefined,
+              false,
+              'environment.wind.speedTrue'
+            ).display
+          : undefined
+        // the dial has one speed format for both winds
+        if (app && tru && (app.unit !== tru.unit || app.scale !== tru.scale))
+          notes.push(
+            `true wind speed shown in ${app.unit || "Signal K's unit"}, not ${tru.unit || "Signal K's unit"}`
+          )
+        return one({
+          type: 'wind',
+          label: name || 'Wind',
+          ...(app ? { display: app } : {})
+        })
+      }
     case 'widget-heel-gauge':
     case 'widget-horizon':
     case 'widget-sea-horizon':

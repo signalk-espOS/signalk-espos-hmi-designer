@@ -502,6 +502,20 @@ export async function fetchPathMeta(skPath: string): Promise<PathMeta | null> {
   return (await r.json()) as PathMeta
 }
 
+/** Like fetchPathMeta, but only a 404 means "no metadata": any other
+ *  failure throws, so a caller that relies on the server's units can
+ *  say which readings it could not ask about. */
+export async function fetchPathMetaOrFail(
+  skPath: string
+): Promise<PathMeta | null> {
+  if (!skPath || skPath.startsWith('@')) return null
+  const slashed = skPath.replace(/\./g, '/')
+  const r = await fetch(`/signalk/v1/api/vessels/self/${slashed}/meta`)
+  if (r.status === 404) return null
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  return (await r.json()) as PathMeta
+}
+
 /** One row in the synthetic `notifications` virtual array (the
  *  same shape the firmware exposes from its notifications registry
  *  when a list widget binds to `bind: "notifications"`). */
@@ -624,6 +638,19 @@ export function fillRestoredDisplay(
   // an absent offset stays absent: it is 0 on the panel, and it marks
   // a unitless import
   return { ...cur, decimals: cur.decimals ?? d.decimals }
+}
+
+/** The display block after the inspector sets its unit. A unit cleared
+ *  by hand on a block with a zero offset leaves the offset out, as a
+ *  unitless import does, so a reload keeps it rather than taking the
+ *  '' / 1 / 0 block for a new widget's and filling in the server's. */
+export function withUnit(
+  cur: DisplayConfig | undefined,
+  unit: string
+): DisplayConfig {
+  const next: DisplayConfig = { ...(cur ?? {}), unit }
+  if (unit === '' && next.offset === 0) delete next.offset
+  return next
 }
 
 export function deriveDisplayDefaults(meta: PathMeta): DisplayDefaults | null {
