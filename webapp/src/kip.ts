@@ -468,7 +468,10 @@ function convert(
     if (lo === undefined || hi === undefined || !(hi > lo)) return null
     // six digits keep a small range such as 0..0.0004 m3/s apart
     const r = (v: number): number => Number(v.toPrecision(6))
-    return { display: s.display, min: r(lo), max: r(hi) }
+    // a range finer than that keeps its bounds as they are
+    return r(hi) > r(lo)
+      ? { display: s.display, min: r(lo), max: r(hi) }
+      : { display: s.display, min: lo, max: hi }
   }
 
   switch (sel) {

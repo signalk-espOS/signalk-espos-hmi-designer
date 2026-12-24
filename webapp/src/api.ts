@@ -629,8 +629,9 @@ export function deriveDisplayDefaults(meta: PathMeta): DisplayDefaults | null {
   const du = meta.displayUnits
   const unit = du.symbol ?? du.targetUnit ?? meta.units ?? ''
   const decimals = decimalsFromFormat(du.displayFormat)
-  const { scale, offset } = parseFormula(du.formula ?? 'value')
-  return { unit, scale, offset, decimals }
+  const lin = parseFormula(du.formula ?? 'value')
+  if (!lin) return null
+  return { unit, scale: lin.scale, offset: lin.offset, decimals }
 }
 
 function decimalsFromFormat(fmt: string | undefined): number {
@@ -641,21 +642,76 @@ function decimalsFromFormat(fmt: string | undefined): number {
   return fmt.length - dot - 1
 }
 
-function parseFormula(formula: string): { scale: number; offset: number } {
-  const trimmed = formula.trim()
-  if (trimmed === 'value') return { scale: 1, offset: 0 }
-  const sub = /^value\s*-\s*([\d.eE+-]+)$/.exec(trimmed)
-  if (sub && sub[1] !== undefined) return { scale: 1, offset: -Number(sub[1]) }
-  const add = /^value\s*\+\s*([\d.eE+-]+)$/.exec(trimmed)
-  if (add && add[1] !== undefined) return { scale: 1, offset: Number(add[1]) }
-  const mul = /^value\s*\*\s*([\d.eE+-]+)$/.exec(trimmed)
-  if (mul && mul[1] !== undefined) return { scale: Number(mul[1]), offset: 0 }
-  const div = /^value\s*\/\s*([\d.eE+-]+)$/.exec(trimmed)
-  if (div && div[1] !== undefined) {
-    const n = Number(div[1])
-    return { scale: n === 0 ? 1 : 1 / n, offset: 0 }
+/** The scale and offset of a displayUnits formula, a Math.js expression
+ *  in `value`. A panel draws `value * scale + offset`, so only a linear
+ *  one fits, such as `(value - 273.15) * 1.8 + 32`; anything else is
+ *  null, and the reading stays in its SI unit. */
+export function parseFormula(
+  formula: string
+): { scale: number; offset: number } | null {
+  const at = (v: number): number | null => evalLinear(formula, v)
+  const f0 = at(0)
+  const f1 = at(1)
+  const f2 = at(2)
+  if (f0 === null || f1 === null || f2 === null) return null
+  const scale = f1 - f0
+  if (
+    !(scale !== 0) ||
+    Math.abs(f2 - f0 - 2 * scale) > 1e-9 * Math.max(1, Math.abs(scale))
+  )
+    return null
+  // twelve digits drop the float noise of 1 - 273.15 + 273.15
+  const tidy = (x: number): number => Number(x.toPrecision(12)) + 0
+  return { scale: tidy(scale), offset: tidy(f0) }
+}
+
+// Numbers, `value`, + - * / and parentheses: what a unit conversion
+// needs, without running the server's text as code.
+function evalLinear(src: string, value: number): number | null {
+  const toks = src.match(
+    /\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|value\b|[-+*/()])/gy
+  )
+  if (!toks || toks.join('').trim() !== src.trim()) return null
+  const t = toks.map((x) => x.trim())
+  let i = 0
+  const expr = (): number | null => {
+    let a = term()
+    while (a !== null && (t[i] === '+' || t[i] === '-')) {
+      const op = t[i++]
+      const b = term()
+      if (b === null) return null
+      a = op === '+' ? a + b : a - b
+    }
+    return a
   }
-  return { scale: 1, offset: 0 }
+  const term = (): number | null => {
+    let a = unary()
+    while (a !== null && (t[i] === '*' || t[i] === '/')) {
+      const op = t[i++]
+      const b = unary()
+      if (b === null || (op === '/' && b === 0)) return null
+      a = op === '*' ? a * b : a / b
+    }
+    return a
+  }
+  const unary = (): number | null => {
+    if (t[i] === '-' || t[i] === '+') {
+      const neg = t[i++] === '-'
+      const a = unary()
+      return a === null ? null : neg ? -a : a
+    }
+    const tok = t[i++]
+    if (tok === undefined) return null
+    if (tok === 'value') return value
+    if (tok === '(') {
+      const a = expr()
+      return t[i++] === ')' ? a : null
+    }
+    const n = Number(tok)
+    return Number.isFinite(n) ? n : null
+  }
+  const r = expr()
+  return i === t.length && r !== null && Number.isFinite(r) ? r : null
 }
 
 /** A cockpit panel the plugin found on the LAN via mDNS. */
