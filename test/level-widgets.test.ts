@@ -229,7 +229,6 @@ describe('fillRestoredDisplay', () => {
     expect(fillRestoredDisplay({ unit: 'm/s', scale: 1 }, d)).toEqual({
       unit: 'm/s',
       scale: 1,
-      offset: 0,
       decimals: 2
     })
   })
@@ -243,11 +242,10 @@ describe('fillRestoredDisplay', () => {
       fillRestoredDisplay({ unit: '', scale: 1, offset: 0, decimals: 1 }, d)
     ).toEqual(d)
   })
-  it('keeps an empty unit with a scale through a reload', () => {
-    expect(fillRestoredDisplay({ unit: '', scale: 1 }, d)).toMatchObject({
-      unit: '',
-      scale: 1
-    })
+  it('keeps an empty unit with a scale through reload after reload', () => {
+    const once = fillRestoredDisplay({ unit: '', scale: 1 }, d)
+    expect(once).toEqual({ unit: '', scale: 1, decimals: 2 })
+    expect(fillRestoredDisplay(once, d)).toEqual(once)
   })
   it('fills a block without a scale like fillDisplay', () => {
     expect(fillRestoredDisplay({ unit: 'm/s' }, d)).toEqual(

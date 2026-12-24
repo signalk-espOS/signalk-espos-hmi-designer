@@ -407,6 +407,17 @@ function convert(
     reason
   })
   const notes: string[] = []
+  // KIP can pin a reading to one source; a panel shows whichever the
+  // server sends
+  for (const v of Array.isArray(paths)
+    ? paths
+    : isObj(paths)
+      ? Object.values(paths)
+      : []) {
+    const src = isObj(v) ? v.source : undefined
+    if (typeof src === 'string' && src !== '' && src !== 'default')
+      notes.push(`source "${src}" of ${String(v.path)} not taken over`)
+  }
   const one = (part: Part): Converted => ({
     parts: [{ part, cell: WHOLE }],
     name: title,
@@ -646,6 +657,13 @@ function convert(
           : undefined
       // KIP 11 moved a chart's settings into its dataset, which wins
       const path = kipPath(ds?.path) ?? kipPath(cfg.datachartPath)
+      const dsSource = ds?.pathSource
+      if (
+        typeof dsSource === 'string' &&
+        dsSource !== '' &&
+        dsSource !== 'default'
+      )
+        notes.push(`source "${dsSource}" of ${String(ds?.path)} not taken over`)
       if (!path) return none('no path set')
       if (!can('trend')) return none('the display has no trend')
       const per: Record<string, number> = {

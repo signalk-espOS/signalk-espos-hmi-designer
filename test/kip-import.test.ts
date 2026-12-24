@@ -328,6 +328,33 @@ describe('importKip', () => {
     ])
   })
 
+  it('names a source it cannot keep', () => {
+    const r = importKip(
+      kip(12, [
+        node('widget-numeric', {
+          paths: {
+            numericPath: {
+              path: 'self.navigation.speedOverGround',
+              source: 'gps.secondary'
+            }
+          }
+        }),
+        node('widget-numeric', {
+          paths: {
+            numericPath: {
+              path: 'self.navigation.speedOverGround',
+              source: 'default'
+            }
+          }
+        })
+      ]),
+      opts
+    )
+    expect(r.partial.map((k) => k.reason)).toEqual([
+      'source "gps.secondary" of self.navigation.speedOverGround not taken over'
+    ])
+  })
+
   it('names a wind source the dial does not read', () => {
     const r = importKip(
       kip(12, [

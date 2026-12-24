@@ -621,11 +621,9 @@ export function fillRestoredDisplay(
     return fillDisplay(cur, d)
   if (cur.unit === '' && cur.scale === 1 && cur.offset === 0)
     return fillDisplay(cur, d)
-  return {
-    ...cur,
-    offset: cur.offset ?? 0,
-    decimals: cur.decimals ?? d.decimals
-  }
+  // an absent offset stays absent: it is 0 on the panel, and it marks
+  // a unitless import
+  return { ...cur, decimals: cur.decimals ?? d.decimals }
 }
 
 export function deriveDisplayDefaults(meta: PathMeta): DisplayDefaults | null {

@@ -748,6 +748,11 @@ export function App(): React.JSX.Element {
     })
   }, [])
 
+  // The latest Load, Generate or file import: an older one still
+  // waiting on the server gives way to it, and so does the restore at
+  // start.
+  const replaceReq = useRef(0)
+
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
   // bound path across every screen. Loaded layouts go through the
@@ -756,9 +761,10 @@ export function App(): React.JSX.Element {
   // consistent (no risk of pushing a pre-migration shape to a
   // post-migration firmware).
   useEffect(() => {
+    const req = replaceReq.current
     void loadSavedLayout()
       .then((saved) => {
-        if (saved) adoptLayoutRef.current?.(saved)
+        if (saved && replaceReq.current === req) adoptLayoutRef.current?.(saved)
       })
       .catch(() => {
         /* nothing to restore — leave the empty default */
@@ -1635,9 +1641,6 @@ export function App(): React.JSX.Element {
   // Counts adoptions, so a unit fill fetched for one layout does not land
   // in the next; a plain edit leaves it alone.
   const adoptions = useRef(0)
-  // The latest Generate or file import: an older one still waiting on
-  // the server gives way to it.
-  const replaceReq = useRef(0)
 
   // Zones, descriptions and the displayUnits prefill for every bind in
   // a layout, keyed by the bind string. Extended binds take the meta of
@@ -1802,8 +1805,10 @@ export function App(): React.JSX.Element {
   }
 
   const loadFromServer = async (): Promise<void> => {
+    const req = ++replaceReq.current
     try {
       const saved = await loadSavedLayout()
+      if (replaceReq.current !== req) return
       if (!saved) {
         setFileMsg('no saved layout on server')
         return
@@ -1811,6 +1816,7 @@ export function App(): React.JSX.Element {
       adoptLayoutRef.current?.(saved)
       setFileMsg('loaded from SK server')
     } catch (e) {
+      if (replaceReq.current !== req) return
       setFileMsg(`load failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
