@@ -614,9 +614,12 @@ export function fillRestoredDisplay(
   cur: DisplayConfig | undefined,
   d: DisplayDefaults
 ): DisplayConfig {
-  // An empty unit is also what a new widget starts with, so it is no
-  // choice and is filled.
-  if (!cur || !cur.unit || cur.scale === undefined) return fillDisplay(cur, d)
+  // A new widget starts without a unit; an empty one with a scale is a
+  // unitless reading chosen as such (an import, the inspector). Layouts
+  // saved before new widgets left it out had '' there and lose the
+  // fill on load; a pick of the path still fills them.
+  if (!cur || cur.unit === undefined || cur.scale === undefined)
+    return fillDisplay(cur, d)
   return {
     ...cur,
     offset: cur.offset ?? 0,

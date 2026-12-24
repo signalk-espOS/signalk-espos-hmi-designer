@@ -313,13 +313,17 @@ describe('importKip', () => {
         }),
         node('widget-heel-gauge', {
           paths: { angle: { path: 'self.environment.heel' } }
+        }),
+        node('widget-heel-gauge', {
+          paths: { angle: { path: 'self.navigation.attitude.yaw' } }
         })
       ]),
       opts
     )
-    expect(widgets(r).map((w) => w.type)).toEqual(['heel', 'heel'])
+    expect(widgets(r).map((w) => w.type)).toEqual(['heel', 'heel', 'heel'])
     expect(r.partial.map((k) => k.reason)).toEqual([
-      'reads navigation.attitude, not self.environment.heel'
+      'reads navigation.attitude, not self.environment.heel',
+      'reads navigation.attitude, not self.navigation.attitude.yaw'
     ])
   })
 
@@ -357,6 +361,12 @@ describe('importKip', () => {
               path: 'self.environment.wind.speedApparent',
               period: 1,
               timeScaleFormat: 'day'
+            },
+            {
+              uuid: 'ds2',
+              path: 'self.environment.depth.belowKeel',
+              period: 60,
+              timeScaleFormat: 'Last 30 Minutes'
             }
           ]
         },
@@ -370,7 +380,8 @@ describe('importKip', () => {
                 period: 10,
                 timeScale: 'minute'
               }),
-              node('widget-data-chart', { datasetUUID: 'gone' })
+              node('widget-data-chart', { datasetUUID: 'gone' }),
+              node('widget-data-chart', { datasetUUID: 'ds2' })
             ]
           }
         ]
@@ -378,7 +389,12 @@ describe('importKip', () => {
       opts
     )
     expect(widgets(r)).toMatchObject([
-      { type: 'trend', bind: 'environment.wind.speedApparent', window_s: 86400 }
+      {
+        type: 'trend',
+        bind: 'environment.wind.speedApparent',
+        window_s: 86400
+      },
+      { type: 'trend', bind: 'environment.depth.belowKeel', window_s: 1800 }
     ])
     expect(r.skipped[0]?.reason).toBe('no path set')
   })

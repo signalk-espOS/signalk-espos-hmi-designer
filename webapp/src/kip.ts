@@ -296,6 +296,13 @@ function leaves(
 /** A KIP path as a self path, or null for another vessel's, none, or a
  *  member of an object (SKip's navigation.attitude#/roll), which a panel
  *  cannot subscribe to. */
+/** What the panel's heel gauge reads. */
+const HEEL_PATHS = new Set([
+  'navigation.attitude',
+  'navigation.attitude.roll',
+  'navigation.attitude.pitch'
+])
+
 /** The paths the panel's wind dial reads, by KIP's name for each. */
 const WIND_PATHS: ReadonlyArray<readonly [string, string]> = [
   ['appWindAngle', 'environment.wind.angleApparent'],
@@ -577,11 +584,11 @@ function convert(
       // the gauge reads navigation.attitude itself
       for (const v of Object.values(isObj(paths) ? paths : {})) {
         const raw = isObj(v) ? v.path : undefined
-        const own = kipPath(raw)
+        const own = kipPath(raw) ?? ''
         if (
           typeof raw === 'string' &&
           raw.trim() !== '' &&
-          !(own ?? '').startsWith('navigation.attitude')
+          !HEEL_PATHS.has(own)
         )
           notes.push(`reads navigation.attitude, not ${raw}`)
       }
@@ -618,7 +625,11 @@ function convert(
       }
       const period = num(ds?.period) ?? num(cfg.period) ?? 10
       const scale = String(ds?.timeScaleFormat ?? cfg.timeScale ?? '')
-      const span = period * (per[scale] ?? 60)
+      // KIP also names fixed windows, such as "Last 30 Minutes"
+      const fixed = /^Last (?:(\d+) )?(Minute|Hour|Day)s?$/i.exec(scale)
+      const span = fixed
+        ? Number(fixed[1] ?? 1) * (per[(fixed[2] ?? '').toLowerCase()] ?? 60)
+        : period * (per[scale] ?? 60)
       return one({
         type: 'trend',
         label: name || labelOf(path),

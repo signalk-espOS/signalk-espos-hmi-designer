@@ -195,7 +195,7 @@ function defaultWidget(
       return {
         ...base,
         type: 'label',
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 }
+        display: { scale: 1, offset: 0, decimals: 1 }
       }
     case 'value':
       return {
@@ -204,7 +204,7 @@ function defaultWidget(
         bind: '',
         w: 180,
         h: 100,
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 },
+        display: { scale: 1, offset: 0, decimals: 1 },
         // Tapping a reading to see where it has been costs the panel little.
         history_s: 3600
       }
@@ -217,7 +217,7 @@ function defaultWidget(
         bind: '',
         min: 0,
         max: 100,
-        display: { unit: '', scale: 1, offset: 0, decimals: 0 }
+        display: { scale: 1, offset: 0, decimals: 0 }
       }
     case 'bar':
       return {
@@ -226,7 +226,7 @@ function defaultWidget(
         bind: '',
         min: 0,
         max: 100,
-        display: { unit: '', scale: 1, offset: 0, decimals: 0 }
+        display: { scale: 1, offset: 0, decimals: 0 }
       }
     case 'bargroup':
       return {
@@ -344,7 +344,7 @@ function defaultWidget(
         // decimals:1 (not 0) so a bound path's nonzero metadata precision
         // isn't blocked by applyBind's merge sentinel below, which treats
         // 1 as "still default" and 0 as "user set".
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 }
+        display: { scale: 1, offset: 0, decimals: 1 }
       }
     case 'tank':
       // The volume reads in litres from Signal K's m³.
@@ -369,7 +369,7 @@ function defaultWidget(
         h: 220,
         bind: '',
         window_s: 600,
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 }
+        display: { scale: 1, offset: 0, decimals: 1 }
       }
   }
 }

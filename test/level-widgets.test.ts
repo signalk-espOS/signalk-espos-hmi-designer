@@ -233,8 +233,16 @@ describe('fillRestoredDisplay', () => {
       decimals: 2
     })
   })
-  it("fills a new widget's empty unit", () => {
-    expect(fillRestoredDisplay({ unit: '', scale: 1 }, d)).toEqual(d)
+  it("fills a new widget's display, which has no unit", () => {
+    expect(
+      fillRestoredDisplay({ scale: 1, offset: 0, decimals: 1 }, d)
+    ).toEqual(d)
+  })
+  it('keeps an empty unit with a scale through a reload', () => {
+    expect(fillRestoredDisplay({ unit: '', scale: 1 }, d)).toMatchObject({
+      unit: '',
+      scale: 1
+    })
   })
   it('fills a block without a scale like fillDisplay', () => {
     expect(fillRestoredDisplay({ unit: 'm/s' }, d)).toEqual(
