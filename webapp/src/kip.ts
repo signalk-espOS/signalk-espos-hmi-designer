@@ -466,7 +466,8 @@ function convert(
     const lo = bound(sc.lower)
     const hi = bound(sc.upper)
     if (lo === undefined || hi === undefined || !(hi > lo)) return null
-    const r = (v: number): number => Math.round(v * 1000) / 1000
+    // six digits keep a small range such as 0..0.0004 m3/s apart
+    const r = (v: number): number => Number(v.toPrecision(6))
     return { display: s.display, min: r(lo), max: r(hi) }
   }
 
@@ -628,19 +629,19 @@ function convert(
         }
         const label = named || labelOf(path)
         const on = c.isNumeric === true ? 1 : true
-        const off = c.isNumeric === true ? 0 : false
-        // KIP's control types: 1 a toggle, 2 a push button, 3 a light
-        const t = String(c.type)
+        // KIP's control types: 1 a toggle, 2 a push button, 3 a light.
+        // With putEnable off KIP sends nothing, so a control shows only.
+        let t = String(c.type)
+        if (cfg.putEnable === false && t !== '3') {
+          t = '3'
+          notes.push(`${label}: KIP sends nothing from it, so it shows only`)
+        }
         if (t === '3' && can('lamp'))
           made.push({ type: 'lamp', label, bind: path })
         else if (t === '2' && can('button'))
-          made.push({
-            type: 'button',
-            label,
-            bind: path,
-            press_value: on,
-            release_value: off
-          })
+          // KIP sends the press only, repeated while held, and nothing
+          // on release
+          made.push({ type: 'button', label, bind: path, press_value: on })
         // a toggle here always PUTs true or false, which a numeric
         // switch may refuse
         else if (

@@ -174,6 +174,23 @@ describe('importKip', () => {
     expect(widgets(r)[0]).toMatchObject({ type: 'arc', min: 0, max: 2 })
   })
 
+  it('keeps a small gauge range apart', () => {
+    const tiny = node('widget-gauge-ng-radial', {
+      paths: {
+        gaugePath: {
+          path: 'self.propulsion.main.boostPressure',
+          convertUnitTo: 'bar'
+        }
+      },
+      displayScale: { lower: 0, upper: 40 }
+    })
+    expect(widgets(importKip(kip(22, [tiny]), opts))[0]).toMatchObject({
+      type: 'arc',
+      min: 0,
+      max: 0.0004
+    })
+  })
+
   it('shows a gauge without a scale as a number', () => {
     const ws = widgets(
       importKip(
@@ -219,7 +236,8 @@ describe('importKip', () => {
       ['button', 'Horn'],
       ['lamp', 'Bilge']
     ])
-    expect(ws[1]).toMatchObject({ press_value: 1, release_value: 0 })
+    expect(ws[1]).toMatchObject({ press_value: 1 })
+    expect(ws[1]).not.toHaveProperty('release_value')
     // stacked in the panel's own box
     expect(ws[0]?.y).toBeLessThan(ws[1]?.y ?? 0)
     expect(ws.every((w) => w.x === 4)).toBe(true)
@@ -268,6 +286,23 @@ describe('importKip', () => {
         reason: 'unknown widget "widget-mystery"'
       }
     ])
+  })
+
+  it('shows the controls of a panel that sends nothing', () => {
+    const r = importKip(
+      kip(12, [
+        node('widget-boolean-switch', {
+          putEnable: false,
+          paths: [{ pathID: 'a', path: 'self.electrical.switches.nav.state' }],
+          multiChildCtrls: [{ pathID: 'a', ctrlLabel: 'Nav', type: '1' }]
+        })
+      ]),
+      opts
+    )
+    expect(widgets(r).map((w) => w.type)).toEqual(['lamp'])
+    expect(r.partial[0]?.reason).toBe(
+      'Nav: KIP sends nothing from it, so it shows only'
+    )
   })
 
   it('names a wind source the dial does not read', () => {
