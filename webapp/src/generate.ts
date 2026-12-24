@@ -390,7 +390,14 @@ export function generateScreens(
       cols: 2,
       rows: 2,
       name: 'Wind',
-      make: () => ({ type: 'wind', label: 'Wind' })
+      // the dial's speed readout in the server's unit
+      make: () => ({
+        type: 'wind',
+        label: 'Wind',
+        ...(has('environment.wind.speedApparent')
+          ? { display: display('environment.wind.speedApparent') }
+          : {})
+      })
     })
     used.add('environment.wind.angleApparent')
     used.add('environment.wind.speedApparent')

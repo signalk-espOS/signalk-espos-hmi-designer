@@ -311,13 +311,24 @@ const WIND_PATHS: ReadonlyArray<readonly [string, string]> = [
   ['trueWindSpeed', 'environment.wind.speedTrue']
 ]
 
+/** Signal K paths whose value is an object: a path below one names a
+ *  field inside it, which a panel cannot subscribe to. */
+const OBJECT_PATHS = [
+  'navigation.position',
+  'navigation.attitude',
+  'navigation.courseGreatCircle.nextPoint.position',
+  'navigation.courseRhumbline.nextPoint.position',
+  'environment.current'
+]
+
 export function kipPath(p: unknown): string | null {
   if (typeof p !== 'string') return null
   let s = p.trim()
   if (s.startsWith('vessels.self.')) s = s.slice('vessels.self.'.length)
   else if (s.startsWith('self.')) s = s.slice('self.'.length)
   else if (s.startsWith('vessels.')) return null
-  if (s.includes('#')) return null
+  if (s.includes('#') || OBJECT_PATHS.some((o) => s.startsWith(`${o}.`)))
+    return null
   return s !== '' && /^[A-Za-z0-9_.:-]+$/.test(s) ? s : null
 }
 
@@ -406,7 +417,7 @@ function convert(
     return none(
       typeof raw !== 'string' || !raw
         ? 'no path set'
-        : raw.includes('#')
+        : raw.includes('#') || OBJECT_PATHS.some((o) => raw.includes(`${o}.`))
           ? `path "${raw}" is a member of an object, which a panel cannot bind`
           : `path "${raw}" is not this vessel's`
     )
@@ -441,11 +452,14 @@ function convert(
     const dec = num(cfg.numDecimal)
     // 1 / 0.514444444 is 1.9438444…; ten digits are plenty
     const tidy = (v: number): number => Number(v.toPrecision(10))
+    const offset = tidy(-u.b / u.a) || 0
     return {
       display: {
         unit: u.unit,
         scale: tidy(1 / u.a),
-        offset: tidy(-u.b / u.a) || 0,
+        // a unitless reading leaves out its zero offset, which tells it
+        // from the '' / 1 / 0 block widgets used to start with
+        ...(u.unit === '' && offset === 0 ? {} : { offset }),
         decimals:
           dec === undefined ? 1 : Math.max(0, Math.min(3, Math.round(dec)))
       },
@@ -576,7 +590,20 @@ function convert(
         )
           notes.push(`reads ${own}, not ${raw}`)
       }
-      return one({ type: 'wind', label: name || 'Wind' })
+      return one({
+        type: 'wind',
+        label: name || 'Wind',
+        ...(slot('appWindSpeed')
+          ? {
+              display: shown(
+                'appWindSpeed',
+                undefined,
+                false,
+                'environment.wind.speedApparent'
+              ).display
+            }
+          : {})
+      })
     case 'widget-heel-gauge':
     case 'widget-horizon':
     case 'widget-sea-horizon':
@@ -584,7 +611,11 @@ function convert(
       // the gauge reads navigation.attitude itself
       for (const v of Object.values(isObj(paths) ? paths : {})) {
         const raw = isObj(v) ? v.path : undefined
-        const own = kipPath(raw) ?? ''
+        // the gauge itself reads fields of navigation.attitude
+        const own =
+          typeof raw === 'string'
+            ? raw.trim().replace(/^(vessels\.)?self\./, '')
+            : ''
         if (
           typeof raw === 'string' &&
           raw.trim() !== '' &&

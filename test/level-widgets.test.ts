@@ -238,6 +238,11 @@ describe('fillRestoredDisplay', () => {
       fillRestoredDisplay({ scale: 1, offset: 0, decimals: 1 }, d)
     ).toEqual(d)
   })
+  it("fills an old widget's '' / 1 / 0 block", () => {
+    expect(
+      fillRestoredDisplay({ unit: '', scale: 1, offset: 0, decimals: 1 }, d)
+    ).toEqual(d)
+  })
   it('keeps an empty unit with a scale through a reload', () => {
     expect(fillRestoredDisplay({ unit: '', scale: 1 }, d)).toMatchObject({
       unit: '',

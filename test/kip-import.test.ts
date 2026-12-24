@@ -74,6 +74,7 @@ describe('kipPath', () => {
       'environment.depth.belowKeel'
     )
     expect(kipPath('navigation.attitude#/roll')).toBeNull()
+    expect(kipPath('self.navigation.attitude.roll')).toBeNull()
     expect(kipPath('vessels.urn:mrn:imo:mmsi:1.navigation.position')).toBeNull()
     expect(kipPath('')).toBeNull()
     expect(kipPath(7)).toBeNull()
@@ -498,7 +499,18 @@ describe('importKip', () => {
   it('reads the kind from the selector in files that put it there', () => {
     const n = numeric('self.navigation.speedOverGround', 'knots')
     const ws = widgets(
-      importKip(kip(12, [{ ...n, selector: 'widget-numeric' }]), opts)
+      importKip(
+        kip(12, [
+          {
+            ...n,
+            selector: 'widget-numeric',
+            input: {
+              widgetProperties: { config: n.input.widgetProperties.config }
+            }
+          }
+        ]),
+        opts
+      )
     )
     expect(ws.map((w) => w.type)).toEqual(['value'])
   })
@@ -528,13 +540,21 @@ describe('importKip', () => {
     expect(ws[0]?.display).toMatchObject({ unit: 'L/min', scale: 60000 })
     expect(ws[1]?.display).toMatchObject({ unit: 'inHg' })
     const r = importKip(
-      kip(12, [numeric('self.navigation.position.latitude', 'latitudeMin')]),
+      kip(12, [numeric('self.navigation.anchor.latitude', 'latitudeMin')]),
       opts
     )
     expect(widgets(r)[0]?.display).toMatchObject({ unit: '', scale: 1 })
+    expect(widgets(r)[0]?.display).not.toHaveProperty('offset')
     expect(r.partial.map((k) => k.reason)).toEqual([
       'unit "latitudeMin" shown in Signal K\'s unit'
     ])
+    const member = importKip(
+      kip(12, [numeric('self.navigation.position.latitude', 'deg')]),
+      opts
+    )
+    expect(member.skipped[0]?.reason).toBe(
+      'path "self.navigation.position.latitude" is a member of an object, which a panel cannot bind'
+    )
   })
 
   it('says what a switch panel and a multi-state switch leave behind', () => {
