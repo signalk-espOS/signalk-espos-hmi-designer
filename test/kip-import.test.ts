@@ -404,6 +404,22 @@ describe('importKip', () => {
     expect(wind('knots', 'furlongs').partial.map((p) => p.reason)).toEqual([
       'true wind speed shown in kn, not furlongs'
     ])
+    const onlyTrue = importKip(
+      kip(12, [
+        node('widget-wind-steer', {
+          paths: {
+            trueWindSpeed: {
+              path: 'self.environment.wind.speedTrue',
+              convertUnitTo: 'furlongs'
+            }
+          }
+        })
+      ]),
+      opts
+    )
+    expect(onlyTrue.partial.map((p) => p.reason)).toEqual([
+      "true wind speed shown in Signal K's unit, not furlongs"
+    ])
   })
 
   it('finds a chart path in the dataset it names', () => {

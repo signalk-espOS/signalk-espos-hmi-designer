@@ -622,8 +622,16 @@ function convert(
             ).display
           : undefined
         notes.length = kept
-        // the dial has one speed format for both winds
-        if (app && tru && (app.unit !== tru.unit || app.scale !== tru.scale))
+        // the dial has one speed format for both winds, the apparent's
+        if (tru && !app)
+          notes.push(
+            `true wind speed shown in Signal K's unit, not ${tru.unit || String(slot('trueWindSpeed')?.convertUnitTo ?? '')}`
+          )
+        else if (
+          app &&
+          tru &&
+          (app.unit !== tru.unit || app.scale !== tru.scale)
+        )
           notes.push(
             `true wind speed shown in ${app.unit || "Signal K's unit"}, not ${tru.unit || String(slot('trueWindSpeed')?.convertUnitTo ?? '')}`
           )
