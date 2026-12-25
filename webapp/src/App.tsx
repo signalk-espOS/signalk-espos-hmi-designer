@@ -588,7 +588,53 @@ function shortDeviceName(
 
 /* ---------- the app ---------- */
 
-/** How long a Load or the restore waits for the saved layout, and
+/** Kinds whose schema needs a bind; an empty one is fine (not set yet). */
+const BIND_REQUIRED = new Set([
+  'value',
+  'toggle',
+  'arc',
+  'bar',
+  'button',
+  'slider',
+  'tank',
+  'battery',
+  'lamp',
+  'trend',
+  'select',
+  'alert'
+])
+
+/** Why the designer could not draw this widget from a file, read from
+ *  its raw fields: what it subscribes to is filtered and would hide a
+ *  bind that is no text. */
+function widgetProblem(raw: unknown): string | null {
+  if (typeof raw !== 'object' || raw === null) return 'no widget object'
+  const w = raw as Record<string, unknown>
+  if (typeof w.type !== 'string') return 'no type'
+  if (BIND_REQUIRED.has(w.type) && typeof w.bind !== 'string')
+    return 'its bind is no path'
+  for (const k of [
+    'bind',
+    'bind2',
+    'capacity_bind',
+    'voltage_bind',
+    'current_bind',
+    'time_bind'
+  ])
+    if (w[k] !== undefined && typeof w[k] !== 'string')
+      return `its ${k} is no path`
+  if (w.type === 'bargroup') {
+    if (!Array.isArray(w.bars)) return 'its bars are no list'
+    for (const b of w.bars as unknown[]) {
+      if (typeof b !== 'object' || b === null) return 'a bar is no object'
+      const bind = (b as Record<string, unknown>).bind
+      if (typeof bind !== 'string') return 'a bar bind is no path'
+    }
+  }
+  return null
+}
+
+/** How long a Load waits for the saved layout, and
  *  Generate and a SKip import for the server's units (what has not come
  *  by then counts as not read): a newer one holds the older back. */
 const SERVER_DEADLINE_MS = 15_000
@@ -838,7 +884,9 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const claim = claimCanvas()
     const edited = editedSince()
-    void loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
+    // no deadline: nothing older waits for it, and a slow server's
+    // layout still comes up
+    void loadSavedLayout()
       .then((saved) => {
         if (!saved) {
           claim.none('')
@@ -1723,9 +1771,8 @@ export function App(): React.JSX.Element {
     const l = migrateLayout(raw)
     for (const s of l.screens) {
       for (const w of s.widgets) {
-        const binds = bindsOf(w)
-        if (binds.some((b) => typeof b !== 'string'))
-          throw new Error(`widget ${String(w.id)} has a bind that is no path`)
+        const why = widgetProblem(w)
+        if (why) throw new Error(`widget ${String(w.id)}: ${why}`)
       }
     }
     return l

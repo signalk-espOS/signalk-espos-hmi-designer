@@ -219,11 +219,22 @@ describe('fillDisplay', () => {
     expect(fillDisplay(undefined, d)).toEqual(d)
   })
   it('keeps the fields the user set', () => {
-    expect(fillDisplay({ unit: 'm/s', decimals: 2 }, d)).toEqual({
-      unit: 'm/s',
+    expect(fillDisplay({ unit: 'kn', decimals: 2 }, d)).toEqual({
+      unit: 'kn',
       scale: 1.94384,
       offset: 0,
       decimals: 2
+    })
+  })
+  it("takes no conversion to the server's unit for a unit of its own", () => {
+    expect(fillDisplay({ unit: 'm/s', decimals: 2 }, d)).toEqual({
+      unit: 'm/s',
+      decimals: 2
+    })
+    expect(fillDisplay({ unit: 'm/s', scale: 1 }, d)).toEqual({
+      unit: 'm/s',
+      scale: 1,
+      decimals: 1
     })
   })
 })
@@ -281,9 +292,11 @@ describe('fillRestoredDisplay', () => {
     expect(fillRestoredDisplay(once, d)).toEqual(once)
   })
   it('fills a block without a scale like fillDisplay', () => {
-    expect(fillRestoredDisplay({ unit: 'm/s' }, d)).toEqual(
-      fillDisplay({ unit: 'm/s' }, d)
-    )
+    expect(fillRestoredDisplay({ unit: 'm/s' }, d)).toEqual({
+      unit: 'm/s',
+      decimals: 2
+    })
+    expect(fillRestoredDisplay({ unit: 'kn' }, d)).toEqual(d)
     expect(fillRestoredDisplay(undefined, d)).toEqual(d)
   })
 })

@@ -522,7 +522,37 @@ export async function fetchPathMetaOrFail(
   )
   if (r.status === 404) return null
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
-  return (await r.json()) as PathMeta
+  return readPathMeta(await r.json())
+}
+
+/** The metadata as the designer reads it, or an error for a reply whose
+ *  fields are not what Signal K sends, so the caller falls back for that
+ *  path instead of failing on it later. */
+export function readPathMeta(raw: unknown): PathMeta {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v)
+  const strOrNone = (v: unknown): boolean =>
+    v === undefined || typeof v === 'string'
+  if (!isObj(raw)) throw new Error('metadata is no object')
+  if (!strOrNone(raw.description) || !strOrNone(raw.units))
+    throw new Error('metadata has a description or unit that is no text')
+  if (raw.zones !== undefined && !Array.isArray(raw.zones))
+    throw new Error('metadata zones are no list')
+  const du = raw.displayUnits
+  if (du !== undefined) {
+    if (!isObj(du)) throw new Error('metadata displayUnits is no object')
+    for (const k of [
+      'category',
+      'targetUnit',
+      'formula',
+      'inverseFormula',
+      'symbol',
+      'displayFormat'
+    ])
+      if (!strOrNone(du[k]))
+        throw new Error(`metadata displayUnits.${k} is no text`)
+  }
+  return raw as PathMeta
 }
 
 /** One row in the synthetic `notifications` virtual array (the
@@ -613,12 +643,20 @@ export async function fetchNotifications(
  * Anything else stays identity and the user can fix it.
  */
 /** A display block with the path's defaults in every field still at its
- *  own default; a field the user set stays. */
+ *  own default; a field the user set stays. A unit of its own other than
+ *  the server's takes no scale or offset from the server, which convert
+ *  to the server's unit and would mislabel the reading. */
 export function fillDisplay(
   cur: DisplayConfig | undefined,
   d: DisplayDefaults
 ): DisplayConfig {
   const c = cur ?? {}
+  if (c.unit && c.unit !== d.unit)
+    return {
+      ...c,
+      decimals:
+        c.decimals !== undefined && c.decimals !== 1 ? c.decimals : d.decimals
+    }
   return {
     ...c,
     unit: c.unit && c.unit !== '' ? c.unit : d.unit,
