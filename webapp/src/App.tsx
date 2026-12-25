@@ -1902,9 +1902,14 @@ export function App(): React.JSX.Element {
     const startTarget = targetRef.current
     // The request slot is taken only once the file is one this can
     // import, so a file that fails to parse leaves a pending Load be.
+    // A Load or Generate started while the file was read is newer and
+    // wins, as if this import had held the slot all along.
+    const startReq = replaceReq.current
     let req = 0
-    const claim = (): void => {
+    const claim = (): boolean => {
+      if (replaceReq.current !== startReq) return false
       req = ++replaceReq.current
+      return true
     }
     // a newer import or generation owns the message too
     const superseded = (): boolean => req !== 0 && replaceReq.current !== req
@@ -1918,7 +1923,7 @@ export function App(): React.JSX.Element {
       const text = await file.text()
       const json: unknown = JSON.parse(text)
       if (isKipConfig(json)) {
-        claim()
+        if (!claim()) return
         const opts = {
           pageW: displayW,
           pageH: fixedStripPageH,
@@ -2008,8 +2013,7 @@ export function App(): React.JSX.Element {
       }
       // a layout that cannot be migrated fails here, before it takes over
       migrateLayout(parsed)
-      claim()
-      if (superseded()) return
+      if (!claim()) return
       const why = changed()
       if (why) {
         setFileMsg(`import: dropped, ${why}`)
