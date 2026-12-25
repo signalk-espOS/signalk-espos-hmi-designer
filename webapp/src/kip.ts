@@ -668,8 +668,12 @@ function convert(
         // the panel steers the server's default pilot over the v2 API
         const ap = isObj(cfg.autopilot) ? cfg.autopilot : {}
         const inst = ap.instanceId
+        // A control for another pilot than the one chosen could steer the
+        // wrong boat system, so such a widget is left out, not swapped.
         if (typeof inst === 'string' && inst !== '' && inst !== '_default')
-          notes.push(`steers the default autopilot, not "${inst}"`)
+          return none(
+            `steers only the default autopilot, and this one steers "${inst}"`
+          )
         if (ap.apiVersion === 'v1')
           notes.push('uses the v2 autopilot API, where KIP used v1')
       }

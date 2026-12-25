@@ -591,10 +591,15 @@ function shortDeviceName(
  *  can be checked or generated again once the server answers. */
 function unreadNote(unread: string[]): string {
   if (unread.length === 0) return ''
+  // the message holds four; the console holds them all
+  if (unread.length > 4)
+    console.warn(`units not read from the server:\n${unread.join('\n')}`)
   return (
     `; units not read from the server for ${unread.length}: ` +
     unread.slice(0, 4).join(', ') +
-    (unread.length > 4 ? ` and ${unread.length - 4} more` : '') +
+    (unread.length > 4
+      ? ` and ${unread.length - 4} more (listed in the browser console)`
+      : '') +
     ', check them'
   )
 }
@@ -1895,9 +1900,14 @@ export function App(): React.JSX.Element {
     // a new display meanwhile wins over this one.
     const startOps = layoutOps.current
     const startTarget = targetRef.current
-    const req = ++replaceReq.current
+    // The request slot is taken only once the file is one this can
+    // import, so a file that fails to parse leaves a pending Load be.
+    let req = 0
+    const claim = (): void => {
+      req = ++replaceReq.current
+    }
     // a newer import or generation owns the message too
-    const superseded = (): boolean => replaceReq.current !== req
+    const superseded = (): boolean => req !== 0 && replaceReq.current !== req
     const changed = (): string | null =>
       layoutOps.current !== startOps
         ? 'the layout changed meanwhile'
@@ -1908,6 +1918,7 @@ export function App(): React.JSX.Element {
       const text = await file.text()
       const json: unknown = JSON.parse(text)
       if (isKipConfig(json)) {
+        claim()
         const opts = {
           pageW: displayW,
           pageH: fixedStripPageH,
@@ -1995,6 +2006,9 @@ export function App(): React.JSX.Element {
       if (parsed.schema !== 1 || !Array.isArray(parsed.screens)) {
         throw new Error('not a valid layout (schema 1 with screens[])')
       }
+      // a layout that cannot be migrated fails here, before it takes over
+      migrateLayout(parsed)
+      claim()
       if (superseded()) return
       const why = changed()
       if (why) {

@@ -672,16 +672,25 @@ describe('importKip', () => {
       ...opts,
       kinds: new Set<WidgetKind>([...KINDS, 'autopilot'])
     })
-    expect(widgets(r).map((w) => w.type)).toEqual(['toggle', 'autopilot'])
+    expect(widgets(r).map((w) => w.type)).toEqual(['toggle'])
     expect(r.partial.map((k) => k.reason)).toEqual([
       'Deck: a numeric toggle, which a toggle here cannot send',
-      'Other: no path of this vessel',
-      'steers the default autopilot, not "pypilot-2"'
+      'Other: no path of this vessel'
     ])
     expect(r.skipped.map((k) => k.reason)).toEqual([
       'a multi-state switch has no widget here',
-      'a text reading has no widget here'
+      'a text reading has no widget here',
+      'steers only the default autopilot, and this one steers "pypilot-2"'
     ])
+    const def = importKip(
+      kip(12, [
+        node('widget-autopilot', {
+          autopilot: { instanceId: '_default', apiVersion: 'v2' }
+        })
+      ]),
+      { ...opts, kinds: new Set<WidgetKind>([...KINDS, 'autopilot']) }
+    )
+    expect(widgets(def).map((w) => w.type)).toEqual(['autopilot'])
   })
 
   it('shows SKip readings and scales in the server unit', () => {
