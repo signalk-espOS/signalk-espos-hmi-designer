@@ -445,6 +445,16 @@ function applyGrid(
  *
  *  The × close button stops propagation so a click on it never
  *  triggers the tab switch or starts a drag. */
+/** A loaded screen keeps its icon only as a name: anything else would
+ *  break the settings that clear it. */
+function saneIcon(s: Screen): Screen {
+  const icon: unknown = s.icon
+  if (icon === undefined || (typeof icon === 'string' && icon !== '')) return s
+  const out = { ...s }
+  delete out.icon
+  return out
+}
+
 /** A tab icon drawn from the renderer bundle's artwork, in the text
  *  colour. Nothing when the bundle has none for it. */
 function TabIcon({
@@ -1815,7 +1825,7 @@ export function App(): React.JSX.Element {
     const l = migrateLayout(raw)
     setScreens(
       l.screens.length > 0
-        ? l.screens
+        ? l.screens.map(saneIcon)
         : [{ id: 'main', title: 'Main', widgets: [] }]
     )
     setActiveIdx(0)
