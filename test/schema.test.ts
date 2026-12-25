@@ -12,6 +12,7 @@ import {
   tabStripLabelModes,
   parseTabIconArt,
   tabIconFace,
+  layoutWithoutUnadvertisedTabFaces,
   DEFAULT_FONT_SIZES,
   fontSizeOptions,
   type AnchorWidget,
@@ -587,5 +588,36 @@ describe('tab icon face', () => {
   it('drops the title, then the icon, as the strip gets lower', () => {
     expect(tabIconFace(40, 'below')).toMatchObject({ titles: false })
     expect(tabIconFace(24, 'below')).toMatchObject({ fits: false })
+  })
+})
+
+describe('tab faces in a push', () => {
+  const layout: Layout = {
+    schema: 1,
+    name: 't',
+    tab_strip_labels: 'none',
+    screens: [{ id: 'a', title: 'A', icon: 'tank', widgets: [] }]
+  }
+
+  it('keeps what the panel lists', () => {
+    const hello = {
+      schema: 1,
+      display: {
+        w: 1024,
+        h: 600,
+        tab_icons: ['tank'],
+        tab_strip_labels: ['below', 'none']
+      },
+      widgets: {}
+    }
+    expect(layoutWithoutUnadvertisedTabFaces(layout, hello)).toEqual(layout)
+  })
+
+  it('leaves out what a panel without tab icons does not list', () => {
+    const hello = { schema: 1, display: { w: 1024, h: 600 }, widgets: {} }
+    const out = layoutWithoutUnadvertisedTabFaces(layout, hello)
+    expect(out.tab_strip_labels).toBeUndefined()
+    expect(out.screens[0]?.icon).toBeUndefined()
+    expect(layout.screens[0]?.icon).toBe('tank')
   })
 })
