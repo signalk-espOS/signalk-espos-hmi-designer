@@ -277,6 +277,17 @@ describe('fillRestoredDisplay', () => {
     expect(edited).toEqual({ ...old, decimals: 2 })
     expect(fillRestoredDisplay(edited, d)).toEqual(fillDisplay(edited, d))
   })
+  it('keeps a unit cleared on a block without a scale through a reload', () => {
+    const cleared = withUnit({ unit: 'm/s' }, '')
+    expect(cleared).toEqual({ unit: '', scale: 1 })
+    const saved: unknown = JSON.parse(JSON.stringify(cleared))
+    expect(fillRestoredDisplay(saved as typeof cleared, d)).toEqual({
+      unit: '',
+      scale: 1,
+      decimals: 2
+    })
+    expect(withUnit(undefined, '')).toEqual({ unit: '', scale: 1 })
+  })
   it('keeps a cleared unit when the offset is set back to 0', () => {
     const back = withDisplay({ unit: '', scale: 1, offset: 2 }, { offset: 0 })
     expect(back).toEqual({ unit: '', scale: 1 })

@@ -873,6 +873,12 @@ export function App(): React.JSX.Element {
   // setFileMsg is a state setter, the same on every render
   const replacements = useRef(createReplacements((msg) => setFileMsg(msg)))
   const claimCanvas = (): Claim => replacements.current.claim()
+  // The server holds a saved layout this canvas never showed (the
+  // restore at start gave way to an edit), so a Save asks first.
+  const unseenSaved = useRef(false)
+  // Saves that reached the server; one after the restore started means
+  // the copy it read is gone anyway.
+  const serverWrites = useRef(0)
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -884,6 +890,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const claim = claimCanvas()
     const edited = editedSince()
+    const writes = serverWrites.current
     // no deadline: nothing older waits for it, and a slow server's
     // layout still comes up
     void loadSavedLayout()
@@ -897,9 +904,15 @@ export function App(): React.JSX.Element {
         // an edit made before the saved layout arrived stays; `note` is
         // what a Load or import that stepped aside meanwhile said
         claim.land((note) => {
-          // quiet unless a Load or import that stepped aside said something
-          if (edited()) return note ? 'the saved layout was not restored' : ''
+          if (edited()) {
+            // a save meanwhile replaced the copy read here: nothing to
+            // protect or bring back, and its own message stays
+            if (serverWrites.current !== writes) return ''
+            unseenSaved.current = true
+            return 'the saved layout was not restored, as the canvas was edited first; Load brings it back'
+          }
           adoptLayoutRef.current?.(saved)
+          // quiet unless a Load or import that stepped aside said something
           if (note) setFileMsg(`${note}restored the saved layout`)
           return undefined
         })
@@ -1967,8 +1980,24 @@ export function App(): React.JSX.Element {
 
   const onSave = async (): Promise<void> => {
     setFileMsg(null)
+    if (unseenSaved.current) {
+      setPendingConfirm({
+        message:
+          'The layout saved on the SK server was never loaded here. Save over it?',
+        action: 'save',
+        run: () => void saveToServer()
+      })
+      return
+    }
+    await saveToServer()
+  }
+
+  const saveToServer = async (): Promise<void> => {
     try {
-      await saveLayout(layoutDoc)
+      // the canvas as it is now: a confirmation may have waited
+      await saveLayout(layoutDocRef.current)
+      serverWrites.current++
+      unseenSaved.current = false
       setFileMsg('saved to SK server')
     } catch (e) {
       setFileMsg(`save failed: ${e instanceof Error ? e.message : String(e)}`)
@@ -2003,6 +2032,7 @@ export function App(): React.JSX.Element {
         // an import or a generation
         if (edited()) return 'load: dropped, the layout changed meanwhile'
         adoptLayoutRef.current?.(saved)
+        unseenSaved.current = false
         setFileMsg(`${note}loaded from SK server`)
         return undefined
       })
@@ -2345,9 +2375,16 @@ export function App(): React.JSX.Element {
       // Persist on successful device push (not on validation failure).
       // Save errors are non-fatal — surface but don't overwrite the
       // push success message.
-      if (r.ok) {
+      if (r.ok && unseenSaved.current) {
+        // the server's own copy was never shown here; Save asks first
+        setFileMsg(
+          'pushed; not saved on the SK server, whose saved layout was never loaded here'
+        )
+      } else if (r.ok) {
         try {
           await saveLayout(layoutDoc)
+          serverWrites.current++
+          unseenSaved.current = false
         } catch (e) {
           // eslint-disable-next-line no-console
           console.warn('layout saved on device but failed to persist on SK:', e)

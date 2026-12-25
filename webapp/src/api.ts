@@ -708,7 +708,12 @@ export function withDisplay(
 ): DisplayConfig {
   const next: DisplayConfig = { ...(cur ?? {}), ...patch }
   const chosen = 'unit' in patch || 'scale' in patch || 'offset' in patch
-  if (chosen && next.unit === '' && next.offset === 0) delete next.offset
+  if (chosen && next.unit === '') {
+    if (next.offset === 0) delete next.offset
+    // without a scale a reload takes the block for a new widget's and
+    // fills in the server's unit again
+    if (next.scale === undefined) next.scale = 1
+  }
   return next
 }
 
