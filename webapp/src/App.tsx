@@ -590,17 +590,30 @@ function shortDeviceName(
 /** Names the readings whose server units could not be read, so they
  *  can be checked or generated again once the server answers. */
 function unreadNote(unread: string[]): string {
-  if (unread.length === 0) return ''
+  return pathsNote('units not read from the server', unread, 'check them')
+}
+
+/** Names the readings whose server units are a conversion a panel
+ *  cannot draw, so a fallback is not taken for the server's choice. */
+function undrawnNote(undrawn: string[], instead: string): string {
+  return pathsNote(
+    'server units a panel cannot draw',
+    undrawn,
+    `${instead}, check them`
+  )
+}
+
+function pathsNote(what: string, paths: string[], tail: string): string {
+  if (paths.length === 0) return ''
   // the message holds four; the console holds them all
-  if (unread.length > 4)
-    console.warn(`units not read from the server:\n${unread.join('\n')}`)
+  if (paths.length > 4) console.warn(`${what}:\n${paths.join('\n')}`)
   return (
-    `; units not read from the server for ${unread.length}: ` +
-    unread.slice(0, 4).join(', ') +
-    (unread.length > 4
-      ? ` and ${unread.length - 4} more (listed in the browser console)`
+    `; ${what} for ${paths.length}: ` +
+    paths.slice(0, 4).join(', ') +
+    (paths.length > 4
+      ? ` and ${paths.length - 4} more (listed in the browser console)`
       : '') +
-    ', check them'
+    `, ${tail}`
   )
 }
 
@@ -796,6 +809,14 @@ export function App(): React.JSX.Element {
   // waiting on the server gives way to it, and so does the restore at
   // start.
   const replaceReq = useRef(0)
+  // An import claims the canvas before it has read its file. The request
+  // it overtook (`overtaken`) keeps its answer in `heldLoad` meanwhile,
+  // and gets the canvas back if the file proves unusable.
+  const overtaken = useRef<number | null>(null)
+  const heldLoad = useRef<{
+    req: number
+    finish: (note: string) => void
+  } | null>(null)
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -1864,18 +1885,29 @@ export function App(): React.JSX.Element {
 
   const loadFromServer = async (): Promise<void> => {
     const req = ++replaceReq.current
+    // Runs now while this Load owns the canvas, or later if an import
+    // that overtook it gives the canvas back.
+    // `note` leads the message: what the import that gave it back says.
+    const finish = (f: (note: string) => void): void => {
+      if (replaceReq.current === req) f('')
+      else if (overtaken.current === req) heldLoad.current = { req, finish: f }
+    }
     try {
       const saved = await loadSavedLayout()
-      if (replaceReq.current !== req) return
-      if (!saved) {
-        setFileMsg('no saved layout on server')
-        return
-      }
-      adoptLayoutRef.current?.(saved)
-      setFileMsg('loaded from SK server')
+      finish((note) => {
+        if (!saved) {
+          setFileMsg(`${note}no saved layout on server`)
+          return
+        }
+        adoptLayoutRef.current?.(saved)
+        setFileMsg(`${note}loaded from SK server`)
+      })
     } catch (e) {
-      if (replaceReq.current !== req) return
-      setFileMsg(`load failed: ${e instanceof Error ? e.message : String(e)}`)
+      finish((note) =>
+        setFileMsg(
+          `${note}load failed: ${e instanceof Error ? e.message : String(e)}`
+        )
+      )
     }
   }
 
@@ -1898,14 +1930,35 @@ export function App(): React.JSX.Element {
   const onImportFile = async (file: File): Promise<void> => {
     setFileMsg(null)
     // Taken before the file is read: an edit, a Clear, another import or
-    // a new display meanwhile wins over this one. The latest request
-    // wins even if its file turns out unusable: a Load still pending
-    // gives way to it, as it would to a valid one.
+    // a new display meanwhile wins over this one. A file that turns out
+    // unusable gives the canvas back to the request it overtook, so a
+    // Load still pending, or answered meanwhile, goes ahead.
     const startOps = layoutOps.current
     const startTarget = targetRef.current
+    const prev = replaceReq.current
     const req = ++replaceReq.current
+    overtaken.current = prev
+    heldLoad.current = null
     // a newer import or generation owns the message too
     const superseded = (): boolean => replaceReq.current !== req
+    // This import is done with the request it overtook: its file took
+    // over or was dropped, or a newer request owns the canvas.
+    const forget = (): void => {
+      if (overtaken.current !== prev) return
+      overtaken.current = null
+      heldLoad.current = null
+    }
+    // The file is unusable: the request it overtook gets the canvas
+    // back, and a Load that already answered finishes now. Nothing has
+    // claimed a number past req, so prev cannot be given out twice.
+    const giveBack = (note: string): void => {
+      if (superseded() || overtaken.current !== prev) return
+      replaceReq.current = prev
+      const held = heldLoad.current
+      overtaken.current = null
+      heldLoad.current = null
+      if (held && held.req === prev) held.finish(`${note}; `)
+    }
     const changed = (): string | null =>
       layoutOps.current !== startOps
         ? 'the layout changed meanwhile'
@@ -1924,6 +1977,8 @@ export function App(): React.JSX.Element {
         let r = importKip(json, opts)
         // readings whose server units could not be asked for
         const unread: string[] = []
+        // readings whose server units are no conversion a panel draws
+        const undrawn: string[] = []
         if (r.source === 'SKip') {
           // SKip shows a reading in the server's unit once it knows it,
           // so the import asks the server too.
@@ -1953,13 +2008,18 @@ export function App(): React.JSX.Element {
               const p = batch[j]
               const d = m ? deriveDisplayDefaults(m) : null
               if (d && p !== undefined) units.set(p, d)
+              else if (m?.displayUnits && p !== undefined) undrawn.push(p)
             })
           }
           r = importKip(json, { ...opts, units: (p) => units.get(p) })
         }
-        if (superseded()) return
+        if (superseded()) {
+          forget()
+          return
+        }
         const why = changed()
         if (why) {
+          forget()
           setFileMsg(`import: dropped, ${why}`)
           return
         }
@@ -1970,6 +2030,7 @@ export function App(): React.JSX.Element {
                 ? ` (${r.skipped[0].widget}: ${r.skipped[0].reason})`
                 : '')
           )
+        forget()
         adoptLayout({ ...layoutDocRef.current, screens: r.screens }, true)
         const count = r.screens.reduce((n, sc) => n + sc.widgets.length, 0)
         const line = (k: (typeof r.skipped)[number]): string =>
@@ -1995,7 +2056,8 @@ export function App(): React.JSX.Element {
             (r.partial.length > 0
               ? `; in part ${r.partial.length}: ${few(r.partial)}`
               : '') +
-            unreadNote(unread)
+            unreadNote(unread) +
+            undrawnNote(undrawn, 'shown as the file sets them')
         )
         return
       }
@@ -2005,6 +2067,7 @@ export function App(): React.JSX.Element {
       }
       // a layout that cannot be migrated fails here, before it takes over
       migrateLayout(parsed)
+      forget()
       if (superseded()) return
       const why = changed()
       if (why) {
@@ -2014,8 +2077,13 @@ export function App(): React.JSX.Element {
       adoptLayout(parsed)
       setFileMsg(`imported ${file.name}`)
     } catch (e) {
-      if (superseded()) return
-      setFileMsg(`import failed: ${e instanceof Error ? e.message : String(e)}`)
+      if (superseded()) {
+        forget()
+        return
+      }
+      const msg = `import failed: ${e instanceof Error ? e.message : String(e)}`
+      setFileMsg(msg)
+      giveBack(msg)
     }
   }
 
@@ -2332,6 +2400,7 @@ export function App(): React.JSX.Element {
     const wanted = generateMetaPaths(gen.paths)
     const meta = new Map<string, PathMeta>()
     const unread: string[] = []
+    const undrawn: string[] = []
     // A few at a time: a boat can list a hundred readings.
     for (let i = 0; i < wanted.length; i += 8) {
       const batch = wanted.slice(i, i + 8)
@@ -2345,7 +2414,10 @@ export function App(): React.JSX.Element {
       )
       got.forEach((m, j) => {
         const p = batch[j]
-        if (m && p !== undefined) meta.set(p, m)
+        if (m && p !== undefined) {
+          meta.set(p, m)
+          if (m.displayUnits && !deriveDisplayDefaults(m)) undrawn.push(p)
+        }
       })
     }
     const { screens: made, skipped } = generateScreens(gen.paths, {
@@ -2377,7 +2449,8 @@ export function App(): React.JSX.Element {
         (skipped.length > 0
           ? `; no room for ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`
           : '') +
-        unreadNote(unread)
+        unreadNote(unread) +
+        undrawnNote(undrawn, 'shown in boat units instead')
     )
   }
 
