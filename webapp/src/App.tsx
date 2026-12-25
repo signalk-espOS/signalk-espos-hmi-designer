@@ -107,6 +107,7 @@ import {
   type PathMeta,
   type PushResult
 } from './api'
+import { createServerWrites } from './serverWrites'
 import { createReplacements, type Claim } from './replacements'
 import { generateMetaPaths, generateScreens } from './generate'
 import { importKip, isKipConfig } from './kip'
@@ -893,6 +894,9 @@ export function App(): React.JSX.Element {
   // a Save go ahead without asking and a Push save over it; this holds
   // whichever Load, import or edit took the canvas first.
   const savedCopy = useRef<SavedCopy>('reading')
+  // A read of the saved layout that a save overlapped is out of date,
+  // whatever else happened (serverWrites.ts).
+  const serverWrites = useRef(createServerWrites())
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -904,6 +908,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const claim = claimCanvas()
     const edited = editedSince()
+    const overwritten = serverWrites.current.since()
     // no deadline: nothing older waits for it, and a slow server's
     // layout still comes up
     void loadSavedLayout()
@@ -920,9 +925,13 @@ export function App(): React.JSX.Element {
         // an edit made before the saved layout arrived stays; `note` is
         // what a Load or import that stepped aside meanwhile said
         claim.land((note) => {
+          // a save meanwhile may have replaced the copy read here; quiet
+          // once it went through, as its own message stays
+          if (overwritten())
+            return savedCopy.current === 'known'
+              ? ''
+              : 'the saved layout was not restored, as a save ran meanwhile'
           if (edited()) {
-            // a save meanwhile replaced the copy read here: nothing to
-            // protect or bring back, and its own message stays
             if (savedCopy.current !== 'unseen') return ''
             return 'the saved layout was not restored, as the canvas was edited first; Load brings it back'
           }
@@ -1985,7 +1994,16 @@ export function App(): React.JSX.Element {
   const saveToServer = async (): Promise<void> => {
     try {
       // the canvas as it is now: a confirmation may have waited
-      await saveLayout(layoutDocRef.current)
+      // bounded, as a Load is dropped while a save runs
+      const done = serverWrites.current.start()
+      try {
+        await saveLayout(
+          layoutDocRef.current,
+          deadlineSignal(SERVER_DEADLINE_MS)
+        )
+      } finally {
+        done()
+      }
       savedCopy.current = 'known'
       setFileMsg('saved to SK server')
     } catch (e) {
@@ -2005,12 +2023,19 @@ export function App(): React.JSX.Element {
   const loadFromServer = async (): Promise<void> => {
     const claim = claimCanvas()
     const edited = editedSince()
+    const overwritten = serverWrites.current.since()
     const nothing = (msg: string): void => {
       if (claim.newest()) setFileMsg(msg)
       claim.none(msg)
     }
     try {
       const saved = await loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
+      if (overwritten()) {
+        nothing(
+          'load: dropped, a save ran meanwhile; Load again for the saved layout'
+        )
+        return
+      }
       if (!saved) {
         savedCopy.current = 'known'
         nothing('no saved layout on server')
@@ -2021,6 +2046,8 @@ export function App(): React.JSX.Element {
         // an edit made while the server answered wins, as it does over
         // an import or a generation
         if (edited()) return 'load: dropped, the layout changed meanwhile'
+        if (overwritten())
+          return 'load: dropped, a save ran meanwhile; Load again for the saved layout'
         adoptLayoutRef.current?.(saved)
         savedCopy.current = 'known'
         setFileMsg(`${note}loaded from SK server`)
@@ -2380,7 +2407,12 @@ export function App(): React.JSX.Element {
         )
       } else if (r.ok) {
         try {
-          await saveLayout(layoutDoc)
+          const done = serverWrites.current.start()
+          try {
+            await saveLayout(layoutDoc, deadlineSignal(SERVER_DEADLINE_MS))
+          } finally {
+            done()
+          }
           savedCopy.current = 'known'
         } catch (e) {
           // eslint-disable-next-line no-console

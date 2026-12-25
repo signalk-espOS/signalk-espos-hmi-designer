@@ -310,11 +310,15 @@ export async function loadSavedLayout(
 }
 
 /** Persist a layout to the plugin's data dir (atomic write). */
-export async function saveLayout(layout: Layout): Promise<void> {
+export async function saveLayout(
+  layout: Layout,
+  signal?: AbortSignal
+): Promise<void> {
   const r = await fetch(`${PLUGIN_BASE}/layout`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(layout)
+    body: JSON.stringify(layout),
+    ...(signal ? { signal } : {})
   })
   if (!r.ok) {
     const t = await r.text()
