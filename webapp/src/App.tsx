@@ -1230,6 +1230,16 @@ export function App(): React.JSX.Element {
     ...iconNames
   ]
 
+  const screenNameRef = useRef<HTMLInputElement | null>(null)
+  // Clearing the last icon a panel does not list removes the whole
+  // picker, focused button included; the name field keeps focus inside
+  // the popover so Escape still closes it.
+  const chooseScreenIcon = (idx: number, icon: string | undefined): void => {
+    if (icon === undefined && iconNames.length === 0) {
+      screenNameRef.current?.focus()
+    }
+    setScreenIcon(idx, icon)
+  }
   const setScreenIcon = (idx: number, icon: string | undefined): void => {
     setScreens((prev) => {
       const cur = prev[idx]
@@ -2577,6 +2587,7 @@ export function App(): React.JSX.Element {
       <label>
         name of this screen
         <input
+          ref={screenNameRef}
           value={screen.title}
           onChange={(e) => renameScreen(activeIdx, e.target.value)}
         />
@@ -2601,7 +2612,9 @@ export function App(): React.JSX.Element {
               const at = iconChoices.indexOf(screen.icon)
               const n = iconChoices.length
               const next = (at + step + n) % n
-              setScreenIcon(activeIdx, iconChoices[next])
+              chooseScreenIcon(activeIdx, iconChoices[next])
+              if (iconChoices[next] === undefined && iconNames.length === 0)
+                return
               const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>(
                 'button[role="radio"]'
               )
@@ -2623,7 +2636,7 @@ export function App(): React.JSX.Element {
                       ? name
                       : `${name}: the connected panel does not list this icon`
                   }
-                  onClick={() => setScreenIcon(activeIdx, name)}
+                  onClick={() => chooseScreenIcon(activeIdx, name)}
                 >
                   {name === undefined ? (
                     <span className="tab-icon-none" aria-hidden="true">
