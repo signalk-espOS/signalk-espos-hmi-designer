@@ -588,15 +588,19 @@ function shortDeviceName(
 
 /* ---------- the app ---------- */
 
-/** How long Generate and a SKip import wait for the server's units;
- *  what has not come by then counts as not read. */
-const META_DEADLINE_MS = 15_000
+/** How long a Load or the restore waits for the saved layout, and
+ *  Generate and a SKip import for the server's units (what has not come
+ *  by then counts as not read): a newer one holds the older back. */
+const SERVER_DEADLINE_MS = 15_000
 
 /** Aborts after `ms`; AbortSignal.timeout is missing from older
  *  tablet browsers. */
 function deadlineSignal(ms: number): AbortSignal {
   const c = new AbortController()
-  setTimeout(() => c.abort(), ms)
+  setTimeout(
+    () => c.abort(new Error(`no answer from the server in ${ms / 1000} s`)),
+    ms
+  )
   return c.signal
 }
 
@@ -834,14 +838,14 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const claim = claimCanvas()
     const edited = editedSince()
-    void loadSavedLayout()
+    void loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
       .then((saved) => {
         if (!saved) {
           claim.none('')
           return
         }
-        // a layout that cannot be migrated fails here, before it takes over
-        migrateLayout(saved)
+        // a layout that cannot be read fails here, before it takes over
+        checkLayout(saved)
         // an edit made before the saved layout arrived stays; `note` is
         // what a Load or import that stepped aside meanwhile said
         claim.land((note) => {
@@ -1713,6 +1717,20 @@ export function App(): React.JSX.Element {
    *
    *  Non-button, non-list widgets pass through.
    */
+  /** The layout migrated, or an error for one whose widgets the
+   *  designer cannot read, thrown before it touches the canvas. */
+  const checkLayout = (raw: Layout): Layout => {
+    const l = migrateLayout(raw)
+    for (const s of l.screens) {
+      for (const w of s.widgets) {
+        const binds = bindsOf(w)
+        if (binds.some((b) => typeof b !== 'string'))
+          throw new Error(`widget ${String(w.id)} has a bind that is no path`)
+      }
+    }
+    return l
+  }
+
   const migrateLayout = (l: Layout): Layout => {
     return {
       ...l,
@@ -1848,7 +1866,9 @@ export function App(): React.JSX.Element {
   // import, a generated layout), so the server's units must not fill in
   // the fields that look like defaults.
   const adoptLayout = (raw: Layout, keepUnits = false): void => {
-    const l = migrateLayout(raw)
+    // checked before anything changes, so a broken file leaves the
+    // canvas as it was
+    const l = checkLayout(raw)
     // only a layout that replaces this one counts, and turns pending
     // lookups away
     layoutOps.current++
@@ -1925,12 +1945,12 @@ export function App(): React.JSX.Element {
       claim.none(msg)
     }
     try {
-      const saved = await loadSavedLayout()
+      const saved = await loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
       if (!saved) {
         nothing('no saved layout on server')
         return
       }
-      migrateLayout(saved)
+      checkLayout(saved)
       claim.land((note) => {
         // an edit made while the server answered wins, as it does over
         // an import or a generation
@@ -2006,7 +2026,7 @@ export function App(): React.JSX.Element {
           ]
           const units = new Map<string, DisplayDefaults>()
           // a server that stops answering holds a Load behind this no longer
-          const deadline = deadlineSignal(META_DEADLINE_MS)
+          const deadline = deadlineSignal(SERVER_DEADLINE_MS)
           for (let i = 0; i < wanted.length; i += 8) {
             const batch = wanted.slice(i, i + 8)
             const got = await Promise.all(
@@ -2077,8 +2097,8 @@ export function App(): React.JSX.Element {
       if (parsed.schema !== 1 || !Array.isArray(parsed.screens)) {
         throw new Error('not a valid layout (schema 1 with screens[])')
       }
-      // a layout that cannot be migrated fails here, before it takes over
-      migrateLayout(parsed)
+      // a layout that cannot be read fails here, before it takes over
+      checkLayout(parsed)
       claim.land((note) => {
         // a layout file replaces the settings too
         const why =
@@ -2405,63 +2425,70 @@ export function App(): React.JSX.Element {
     const gen = genInputsRef.current
     const startTarget = gen.key
     const claim = claimCanvas()
-    setFileMsg('generate: reading units from the server…')
-    const wanted = generateMetaPaths(gen.paths)
-    const meta = new Map<string, PathMeta>()
-    const unread: string[] = []
-    const undrawn: string[] = []
-    // A server that stops answering holds a Load behind this no longer.
-    const deadline = deadlineSignal(META_DEADLINE_MS)
-    // A few at a time: a boat can list a hundred readings.
-    for (let i = 0; i < wanted.length; i += 8) {
-      const batch = wanted.slice(i, i + 8)
-      const got = await Promise.all(
-        batch.map((p) =>
-          fetchPathMetaOrFail(p, deadline).catch(() => {
-            unread.push(p)
-            return null
-          })
+    try {
+      setFileMsg('generate: reading units from the server…')
+      const wanted = generateMetaPaths(gen.paths)
+      const meta = new Map<string, PathMeta>()
+      const unread: string[] = []
+      const undrawn: string[] = []
+      // A server that stops answering holds a Load behind this no longer.
+      const deadline = deadlineSignal(SERVER_DEADLINE_MS)
+      // A few at a time: a boat can list a hundred readings.
+      for (let i = 0; i < wanted.length; i += 8) {
+        const batch = wanted.slice(i, i + 8)
+        const got = await Promise.all(
+          batch.map((p) =>
+            fetchPathMetaOrFail(p, deadline).catch(() => {
+              unread.push(p)
+              return null
+            })
+          )
         )
-      )
-      got.forEach((m, j) => {
-        const p = batch[j]
-        if (m && p !== undefined) {
-          meta.set(p, m)
-          if (m.displayUnits && !deriveDisplayDefaults(m)) undrawn.push(p)
-        }
+        got.forEach((m, j) => {
+          const p = batch[j]
+          if (m && p !== undefined) {
+            meta.set(p, m)
+            if (m.displayUnits && !deriveDisplayDefaults(m)) undrawn.push(p)
+          }
+        })
+      }
+      const { screens: made, skipped } = generateScreens(gen.paths, {
+        pageW: gen.pageW,
+        pageH: gen.pageH,
+        kinds: new Set(gen.kinds),
+        meta: (p) => meta.get(p)
       })
-    }
-    const { screens: made, skipped } = generateScreens(gen.paths, {
-      pageW: gen.pageW,
-      pageH: gen.pageH,
-      kinds: new Set(gen.kinds),
-      meta: (p) => meta.get(p)
-    })
-    if (made.length === 0) {
-      const msg = 'generate: none of the paths is one the generator knows'
+      if (made.length === 0) {
+        const msg = 'generate: none of the paths is one the generator knows'
+        if (claim.newest()) setFileMsg(msg)
+        claim.none(msg)
+        return
+      }
+      const land = (note: string): string | undefined => {
+        // Any change to the pages while the units were read wins over this.
+        const now = layoutDocRef.current
+        if (layoutOps.current !== startOps)
+          return 'generate: dropped, the layout changed meanwhile'
+        if (targetRef.current !== startTarget)
+          return 'generate: dropped, the display changed meanwhile'
+        // The settings as they are now: they may have changed meanwhile.
+        adoptLayout({ ...now, screens: made }, true)
+        const count = made.reduce((n, s) => n + s.widgets.length, 0)
+        setFileMsg(
+          `${note}generated ${made.length} pages with ${count} widgets` +
+            pathsNote('no room', skipped, 'left out') +
+            unreadNote(unread) +
+            undrawnNote(undrawn, 'shown in boat units instead')
+        )
+        return undefined
+      }
+      claim.land(land)
+    } catch (e) {
+      // a reply it cannot read must not hold a Load behind it
+      const msg = `generate failed: ${e instanceof Error ? e.message : String(e)}`
       if (claim.newest()) setFileMsg(msg)
       claim.none(msg)
-      return
     }
-    const land = (note: string): string | undefined => {
-      // Any change to the pages while the units were read wins over this.
-      const now = layoutDocRef.current
-      if (layoutOps.current !== startOps)
-        return 'generate: dropped, the layout changed meanwhile'
-      if (targetRef.current !== startTarget)
-        return 'generate: dropped, the display changed meanwhile'
-      // The settings as they are now: they may have changed meanwhile.
-      adoptLayout({ ...now, screens: made }, true)
-      const count = made.reduce((n, s) => n + s.widgets.length, 0)
-      setFileMsg(
-        `${note}generated ${made.length} pages with ${count} widgets` +
-          pathsNote('no room', skipped, 'left out') +
-          unreadNote(unread) +
-          undrawnNote(undrawn, 'shown in boat units instead')
-      )
-      return undefined
-    }
-    claim.land(land)
   }
 
   /* ---- editor chrome: widget list, sheet, menus, canvas fit ---- */

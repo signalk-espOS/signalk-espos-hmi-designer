@@ -297,8 +297,13 @@ export async function pushLayout(
  * Read the last-saved layout from the plugin's data dir. Returns null
  * if nothing has been saved yet (HTTP 404).
  */
-export async function loadSavedLayout(): Promise<Layout | null> {
-  const r = await fetch(`${PLUGIN_BASE}/layout`)
+export async function loadSavedLayout(
+  signal?: AbortSignal
+): Promise<Layout | null> {
+  const r = await fetch(
+    `${PLUGIN_BASE}/layout`,
+    signal ? { signal } : undefined
+  )
   if (r.status === 404) return null
   if (!r.ok) throw new Error(`load layout: HTTP ${r.status}`)
   return (await r.json()) as Layout
