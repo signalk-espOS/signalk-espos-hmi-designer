@@ -107,6 +107,7 @@ import {
   type PathMeta,
   type PushResult
 } from './api'
+import { createReplacements, type Claim } from './replacements'
 import { generateMetaPaths, generateScreens } from './generate'
 import { importKip, isKipConfig } from './kip'
 import type {
@@ -805,18 +806,11 @@ export function App(): React.JSX.Element {
     })
   }, [])
 
-  // The latest Load, Generate or file import: an older one still
-  // waiting on the server gives way to it, and so does the restore at
-  // start.
-  const replaceReq = useRef(0)
-  // An import claims the canvas before it has read its file. The request
-  // it overtook (`overtaken`) keeps its answer in `heldLoad` meanwhile,
-  // and gets the canvas back if the file proves unusable.
-  const overtaken = useRef<number | null>(null)
-  const heldLoad = useRef<{
-    req: number
-    finish: (note: string) => void
-  } | null>(null)
+  // The Loads, Generates and file imports racing for the canvas, and
+  // the restore at start (replacements.ts).
+  // setFileMsg is a state setter, the same on every render
+  const replacements = useRef(createReplacements((msg) => setFileMsg(msg)))
+  const claimCanvas = (): Claim => replacements.current.claim()
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -826,13 +820,28 @@ export function App(): React.JSX.Element {
   // consistent (no risk of pushing a pre-migration shape to a
   // post-migration firmware).
   useEffect(() => {
-    const req = replaceReq.current
+    const claim = claimCanvas()
+    const edited = editedSince()
     void loadSavedLayout()
       .then((saved) => {
-        if (saved && replaceReq.current === req) adoptLayoutRef.current?.(saved)
+        if (!saved) {
+          claim.none('')
+          return
+        }
+        // an edit made before the saved layout arrived stays; `note` is
+        // what a Load or import that stepped aside meanwhile said
+        claim.land((note) => {
+          if (edited()) {
+            if (note) setFileMsg(`${note}the saved layout was not restored`)
+            return
+          }
+          adoptLayoutRef.current?.(saved)
+          if (note) setFileMsg(`${note}restored the saved layout`)
+        })
       })
       .catch(() => {
         /* nothing to restore — leave the empty default */
+        claim.none('')
       })
   }, [])
 
@@ -941,6 +950,18 @@ export function App(): React.JSX.Element {
   // The layout of the last render, for work that outlives a render.
   const layoutDocRef = useRef(layoutDoc)
   layoutDocRef.current = layoutDoc
+  // A Load, an imported layout file and the restore at start replace the
+  // pages and every layout setting, so an edit to either since one
+  // started wins over it. A unit prefill from the server touches only
+  // the pages and is no edit.
+  const settingsKey = (d: Layout): string =>
+    JSON.stringify({ ...d, screens: [] })
+  const editedSince = (): (() => boolean) => {
+    const ops = layoutOps.current
+    const key = settingsKey(layoutDocRef.current)
+    return () =>
+      layoutOps.current !== ops || settingsKey(layoutDocRef.current) !== key
+  }
   const layoutVoice = useMemo(() => effectiveVoice(layoutDoc), [layoutDoc])
   const layoutHasMicWidget = useMemo(
     () =>
@@ -1884,30 +1905,30 @@ export function App(): React.JSX.Element {
   }
 
   const loadFromServer = async (): Promise<void> => {
-    const req = ++replaceReq.current
-    // Runs now while this Load owns the canvas, or later if an import
-    // that overtook it gives the canvas back.
-    // `note` leads the message: what the import that gave it back says.
-    const finish = (f: (note: string) => void): void => {
-      if (replaceReq.current === req) f('')
-      else if (overtaken.current === req) heldLoad.current = { req, finish: f }
+    const claim = claimCanvas()
+    const edited = editedSince()
+    const nothing = (msg: string): void => {
+      if (claim.newest()) setFileMsg(msg)
+      claim.none(msg)
     }
     try {
       const saved = await loadSavedLayout()
-      finish((note) => {
-        if (!saved) {
-          setFileMsg(`${note}no saved layout on server`)
+      if (!saved) {
+        nothing('no saved layout on server')
+        return
+      }
+      claim.land((note) => {
+        // an edit made while the server answered wins, as it does over
+        // an import or a generation
+        if (edited()) {
+          setFileMsg(`${note}load: dropped, the layout changed meanwhile`)
           return
         }
         adoptLayoutRef.current?.(saved)
         setFileMsg(`${note}loaded from SK server`)
       })
     } catch (e) {
-      finish((note) =>
-        setFileMsg(
-          `${note}load failed: ${e instanceof Error ? e.message : String(e)}`
-        )
-      )
+      nothing(`load failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
@@ -1929,36 +1950,15 @@ export function App(): React.JSX.Element {
 
   const onImportFile = async (file: File): Promise<void> => {
     setFileMsg(null)
-    // Taken before the file is read: an edit, a Clear, another import or
-    // a new display meanwhile wins over this one. A file that turns out
-    // unusable gives the canvas back to the request it overtook, so a
-    // Load still pending, or answered meanwhile, goes ahead.
+    // Taken before the file is read: an edit, a Clear or a new display
+    // meanwhile wins over this one, and so does a newer Load, Generate
+    // or import. A file that turns out unusable steps aside for the
+    // request before it.
     const startOps = layoutOps.current
     const startTarget = targetRef.current
-    const prev = replaceReq.current
-    const req = ++replaceReq.current
-    overtaken.current = prev
-    heldLoad.current = null
-    // a newer import or generation owns the message too
-    const superseded = (): boolean => replaceReq.current !== req
-    // This import is done with the request it overtook: its file took
-    // over or was dropped, or a newer request owns the canvas.
-    const forget = (): void => {
-      if (overtaken.current !== prev) return
-      overtaken.current = null
-      heldLoad.current = null
-    }
-    // The file is unusable: the request it overtook gets the canvas
-    // back, and a Load that already answered finishes now. Nothing has
-    // claimed a number past req, so prev cannot be given out twice.
-    const giveBack = (note: string): void => {
-      if (superseded() || overtaken.current !== prev) return
-      replaceReq.current = prev
-      const held = heldLoad.current
-      overtaken.current = null
-      heldLoad.current = null
-      if (held && held.req === prev) held.finish(`${note}; `)
-    }
+    const edited = editedSince()
+    const claim = claimCanvas()
+    const settle = (land: (note: string) => void): void => claim.land(land)
     const changed = (): string | null =>
       layoutOps.current !== startOps
         ? 'the layout changed meanwhile'
@@ -2013,16 +2013,6 @@ export function App(): React.JSX.Element {
           }
           r = importKip(json, { ...opts, units: (p) => units.get(p) })
         }
-        if (superseded()) {
-          forget()
-          return
-        }
-        const why = changed()
-        if (why) {
-          forget()
-          setFileMsg(`import: dropped, ${why}`)
-          return
-        }
         if (r.screens.length === 0)
           throw new Error(
             `no widget of this ${r.source} file has a match here` +
@@ -2030,35 +2020,46 @@ export function App(): React.JSX.Element {
                 ? ` (${r.skipped[0].widget}: ${r.skipped[0].reason})`
                 : '')
           )
-        forget()
-        adoptLayout({ ...layoutDocRef.current, screens: r.screens }, true)
-        const count = r.screens.reduce((n, sc) => n + sc.widgets.length, 0)
-        const line = (k: (typeof r.skipped)[number]): string =>
-          `${k.dashboard}: ${k.widget} (${k.reason})`
-        // the message holds four of each; the console holds them all
-        if (r.skipped.length > 4 || r.partial.length > 4)
-          console.warn(
-            `import of ${file.name}\nleft out:\n${r.skipped.map(line).join('\n')}\nin part:\n${r.partial.map(line).join('\n')}`
+        const kip = r
+        const adoptKip = (note: string): void => {
+          const r = kip
+          adoptLayout({ ...layoutDocRef.current, screens: r.screens }, true)
+          const count = r.screens.reduce((n, sc) => n + sc.widgets.length, 0)
+          const line = (k: (typeof r.skipped)[number]): string =>
+            `${k.dashboard}: ${k.widget} (${k.reason})`
+          // the message holds four of each; the console holds them all
+          if (r.skipped.length > 4 || r.partial.length > 4)
+            console.warn(
+              `import of ${file.name}\nleft out:\n${r.skipped.map(line).join('\n')}\nin part:\n${r.partial.map(line).join('\n')}`
+            )
+          const few = (list: typeof r.skipped): string =>
+            list
+              .slice(0, 4)
+              .map((k) => `${k.widget} (${k.reason})`)
+              .join(', ') +
+            (list.length > 4
+              ? `, and ${list.length - 4} more (listed in the browser console)`
+              : '')
+          setFileMsg(
+            `${note}imported ${r.screens.length} ${r.source} dashboards with ${count} widgets from ${file.name}` +
+              (r.skipped.length > 0
+                ? `; left out ${r.skipped.length}: ${few(r.skipped)}`
+                : '') +
+              (r.partial.length > 0
+                ? `; in part ${r.partial.length}: ${few(r.partial)}`
+                : '') +
+              unreadNote(unread) +
+              undrawnNote(undrawn, 'shown as the file sets them')
           )
-        const few = (list: typeof r.skipped): string =>
-          list
-            .slice(0, 4)
-            .map((k) => `${k.widget} (${k.reason})`)
-            .join(', ') +
-          (list.length > 4
-            ? `, and ${list.length - 4} more (listed in the browser console)`
-            : '')
-        setFileMsg(
-          `imported ${r.screens.length} ${r.source} dashboards with ${count} widgets from ${file.name}` +
-            (r.skipped.length > 0
-              ? `; left out ${r.skipped.length}: ${few(r.skipped)}`
-              : '') +
-            (r.partial.length > 0
-              ? `; in part ${r.partial.length}: ${few(r.partial)}`
-              : '') +
-            unreadNote(unread) +
-            undrawnNote(undrawn, 'shown as the file sets them')
-        )
+        }
+        settle((note) => {
+          const why = changed()
+          if (why) {
+            setFileMsg(`${note}import: dropped, ${why}`)
+            return
+          }
+          adoptKip(note)
+        })
         return
       }
       const parsed = json as Layout
@@ -2067,23 +2068,22 @@ export function App(): React.JSX.Element {
       }
       // a layout that cannot be migrated fails here, before it takes over
       migrateLayout(parsed)
-      forget()
-      if (superseded()) return
-      const why = changed()
-      if (why) {
-        setFileMsg(`import: dropped, ${why}`)
-        return
-      }
-      adoptLayout(parsed)
-      setFileMsg(`imported ${file.name}`)
+      settle((note) => {
+        // a layout file replaces the settings too
+        const why =
+          changed() ?? (edited() ? 'the settings changed meanwhile' : null)
+        if (why) {
+          setFileMsg(`${note}import: dropped, ${why}`)
+          return
+        }
+        adoptLayout(parsed)
+        setFileMsg(`${note}imported ${file.name}`)
+      })
     } catch (e) {
-      if (superseded()) {
-        forget()
-        return
-      }
       const msg = `import failed: ${e instanceof Error ? e.message : String(e)}`
-      setFileMsg(msg)
-      giveBack(msg)
+      // a newer request owns the message
+      if (claim.newest()) setFileMsg(msg)
+      claim.none(msg)
     }
   }
 
@@ -2395,7 +2395,7 @@ export function App(): React.JSX.Element {
     const startOps = layoutOps.current
     const gen = genInputsRef.current
     const startTarget = gen.key
-    const req = ++replaceReq.current
+    const claim = claimCanvas()
     setFileMsg('generate: reading units from the server…')
     const wanted = generateMetaPaths(gen.paths)
     const meta = new Map<string, PathMeta>()
@@ -2426,32 +2426,36 @@ export function App(): React.JSX.Element {
       kinds: new Set(gen.kinds),
       meta: (p) => meta.get(p)
     })
-    if (replaceReq.current !== req) return
     if (made.length === 0) {
-      setFileMsg('generate: none of the paths is one the generator knows')
+      const msg = 'generate: none of the paths is one the generator knows'
+      if (claim.newest()) setFileMsg(msg)
+      claim.none(msg)
       return
     }
-    // Any change to the pages while the units were read wins over this.
-    const now = layoutDocRef.current
-    if (layoutOps.current !== startOps) {
-      setFileMsg('generate: dropped, the layout changed meanwhile')
-      return
+    const land = (note: string): void => {
+      // Any change to the pages while the units were read wins over this.
+      const now = layoutDocRef.current
+      if (layoutOps.current !== startOps) {
+        setFileMsg(`${note}generate: dropped, the layout changed meanwhile`)
+        return
+      }
+      if (targetRef.current !== startTarget) {
+        setFileMsg(`${note}generate: dropped, the display changed meanwhile`)
+        return
+      }
+      // The settings as they are now: they may have changed meanwhile.
+      adoptLayout({ ...now, screens: made }, true)
+      const count = made.reduce((n, s) => n + s.widgets.length, 0)
+      setFileMsg(
+        `${note}generated ${made.length} pages with ${count} widgets` +
+          (skipped.length > 0
+            ? `; no room for ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`
+            : '') +
+          unreadNote(unread) +
+          undrawnNote(undrawn, 'shown in boat units instead')
+      )
     }
-    if (targetRef.current !== startTarget) {
-      setFileMsg('generate: dropped, the display changed meanwhile')
-      return
-    }
-    // The settings as they are now: they may have changed meanwhile.
-    adoptLayout({ ...now, screens: made }, true)
-    const count = made.reduce((n, s) => n + s.widgets.length, 0)
-    setFileMsg(
-      `generated ${made.length} pages with ${count} widgets` +
-        (skipped.length > 0
-          ? `; no room for ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`
-          : '') +
-        unreadNote(unread) +
-        undrawnNote(undrawn, 'shown in boat units instead')
-    )
+    claim.land(land)
   }
 
   /* ---- editor chrome: widget list, sheet, menus, canvas fit ---- */
