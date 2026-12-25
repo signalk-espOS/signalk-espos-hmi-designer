@@ -648,8 +648,17 @@ export function withUnit(
   cur: DisplayConfig | undefined,
   unit: string
 ): DisplayConfig {
-  const next: DisplayConfig = { ...(cur ?? {}), unit }
-  if (unit === '' && next.offset === 0) delete next.offset
+  return withDisplay(cur, { unit })
+}
+
+/** Any inspector edit of a display block, with the same rule: a block
+ *  without a unit keeps no zero offset. */
+export function withDisplay(
+  cur: DisplayConfig | undefined,
+  patch: Partial<DisplayConfig>
+): DisplayConfig {
+  const next: DisplayConfig = { ...(cur ?? {}), ...patch }
+  if (next.unit === '' && next.offset === 0) delete next.offset
   return next
 }
 

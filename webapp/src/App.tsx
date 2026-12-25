@@ -1789,8 +1789,9 @@ export function App(): React.JSX.Element {
   // the fields that look like defaults.
   const adoptLayout = (raw: Layout, keepUnits = false): void => {
     layoutOps.current++
-    adoptions.current++
     const l = migrateLayout(raw)
+    // only a layout that replaces this one turns pending lookups away
+    adoptions.current++
     setScreens(
       l.screens.length > 0
         ? l.screens

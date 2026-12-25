@@ -9,7 +9,12 @@ import type {
   TrendWidget,
   Widget
 } from '../webapp/src/schema'
-import { fillDisplay, fillRestoredDisplay, withUnit } from '../webapp/src/api'
+import {
+  fillDisplay,
+  fillRestoredDisplay,
+  withDisplay,
+  withUnit
+} from '../webapp/src/api'
 import {
   bindsOf,
   siblingBinds,
@@ -253,6 +258,15 @@ describe('fillRestoredDisplay', () => {
       unit: '',
       scale: 3.28,
       offset: 2
+    })
+  })
+  it('keeps a cleared unit when the offset is set back to 0', () => {
+    const back = withDisplay({ unit: '', scale: 1, offset: 2 }, { offset: 0 })
+    expect(back).toEqual({ unit: '', scale: 1 })
+    expect(fillRestoredDisplay(back, d)).toEqual({
+      unit: '',
+      scale: 1,
+      decimals: 2
     })
   })
   it('keeps an empty unit with a scale through reload after reload', () => {

@@ -426,14 +426,17 @@ describe('importKip', () => {
       )
     const said = (r: ReturnType<typeof importKip>) =>
       r.partial.map((p) => p.reason)
-    expect(said(onlyTrue('knots'))).toEqual([
-      "true wind speed shown in Signal K's unit, not kn"
-    ])
+    // without an apparent speed the dial takes the true wind's format
+    const shownIn = (r: ReturnType<typeof importKip>) =>
+      (widgets(r)[0] as { display?: { unit?: string } }).display?.unit
+    expect(said(onlyTrue('knots'))).toEqual([])
+    expect(shownIn(onlyTrue('knots'))).toBe('kn')
     expect(said(onlyTrue('furlongs'))).toEqual([
       'unit "furlongs" shown in Signal K\'s unit'
     ])
     expect(said(onlyTrue())).toEqual([])
     expect(said(onlyTrue('m/s'))).toEqual([])
+    expect(shownIn(onlyTrue('m/s'))).toBe('m/s')
   })
 
   it('finds a chart path in the dataset it names', () => {

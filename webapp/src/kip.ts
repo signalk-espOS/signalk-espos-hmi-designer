@@ -611,9 +611,9 @@ function convert(
             ).display
           : undefined
         // The dial shows one speed format for both winds: the apparent's,
-        // or Signal K's unit without one. Where the true wind's differs,
-        // that is the notice, and its own fallback notice would name a
-        // conversion the dial never makes.
+        // else the true wind's. Where the true wind's differs from the
+        // apparent's, that is the notice, and its own fallback notice
+        // would name a conversion the dial never makes.
         const kept = notes.length
         const tru = slot('trueWindSpeed')
           ? shown(
@@ -623,24 +623,23 @@ function convert(
               'environment.wind.speedTrue'
             ).display
           : undefined
-        if (tru) {
-          const dial = app ?? { unit: '', scale: 1 }
-          // m/s and Signal K's unit are the same numbers
-          if (
-            dial.scale !== tru.scale ||
-            (dial.offset ?? 0) !== (tru.offset ?? 0)
-          ) {
-            notes.length = kept
-            const asked = String(slot('trueWindSpeed')?.convertUnitTo ?? '')
-            notes.push(
-              `true wind speed shown in ${dial.unit || "Signal K's unit"}, not ${tru.unit || asked || "Signal K's unit"}`
-            )
-          }
+        // m/s and Signal K's unit are the same numbers
+        if (
+          app &&
+          tru &&
+          (app.scale !== tru.scale || (app.offset ?? 0) !== (tru.offset ?? 0))
+        ) {
+          notes.length = kept
+          const asked = String(slot('trueWindSpeed')?.convertUnitTo ?? '')
+          notes.push(
+            `true wind speed shown in ${app.unit || "Signal K's unit"}, not ${tru.unit || asked || "Signal K's unit"}`
+          )
         }
+        const display = app ?? tru
         return one({
           type: 'wind',
           label: name || 'Wind',
-          ...(app ? { display: app } : {})
+          ...(display ? { display } : {})
         })
       }
     case 'widget-heel-gauge':
