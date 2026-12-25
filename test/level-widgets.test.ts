@@ -10,6 +10,7 @@ import type {
   Widget
 } from '../webapp/src/schema'
 import {
+  fillBoundDisplay,
   fillDisplay,
   fillRestoredDisplay,
   withDisplay,
@@ -236,6 +237,40 @@ describe('fillDisplay', () => {
       scale: 1,
       decimals: 1
     })
+  })
+})
+
+describe('fillBoundDisplay', () => {
+  const d = { unit: 'kn', scale: 1.94384, offset: 0, decimals: 2 }
+  it('keeps a unit cleared while the metadata was on its way', () => {
+    const cleared = withUnit({ scale: 1, offset: 0, decimals: 1 }, '')
+    expect(fillBoundDisplay(cleared, d)).toEqual({
+      unit: '',
+      scale: 1,
+      decimals: 2
+    })
+  })
+  it('keeps a cleared unit with an offset of its own', () => {
+    const cleared = withUnit({ unit: '°C', scale: 1, offset: -273.15 }, '')
+    expect(fillBoundDisplay(cleared, d)).toEqual({
+      unit: '',
+      scale: 1,
+      offset: -273.15,
+      decimals: 2
+    })
+  })
+  it("fills a new widget's display", () => {
+    expect(fillBoundDisplay({ scale: 1, offset: 0, decimals: 1 }, d)).toEqual(d)
+  })
+  it("converts a unit typed before the bind when it is the server's", () => {
+    expect(
+      fillBoundDisplay({ unit: 'kn', scale: 1, offset: 0, decimals: 1 }, d)
+    ).toEqual(d)
+  })
+  it("fills an old widget's '' / 1 / 0 block", () => {
+    expect(
+      fillBoundDisplay({ unit: '', scale: 1, offset: 0, decimals: 1 }, d)
+    ).toEqual(d)
   })
 })
 

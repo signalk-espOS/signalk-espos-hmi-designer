@@ -80,7 +80,7 @@ import {
   deriveDisplayDefaults,
   type DisplayDefaults,
   deviceLabel,
-  fillDisplay,
+  fillBoundDisplay,
   fillRestoredDisplay,
   checkServerAccess,
   fetchDevices,
@@ -639,6 +639,21 @@ function widgetProblem(raw: unknown): string | null {
  *  by then counts as not read): a newer one holds the older back. */
 const SERVER_DEADLINE_MS = 15_000
 
+/** The SK server's saved layout as this canvas knows it: still being
+ *  read at start, unreadable, there but never shown, or none or shown
+ *  (or written from here). */
+type SavedCopy = 'reading' | 'unread' | 'unseen' | 'known'
+// what Save asks before it writes over a saved layout not shown here
+const SAVE_OVER: Record<SavedCopy, string | null> = {
+  reading:
+    'The SK server has not yet sent its saved layout, so it was never shown here. Save over it?',
+  unread:
+    'The layout saved on the SK server could not be read here. Save over it?',
+  unseen:
+    'The layout saved on the SK server was never loaded here. Save over it?',
+  known: null
+}
+
 /** Aborts after `ms`; AbortSignal.timeout is missing from older
  *  tablet browsers. */
 function deadlineSignal(ms: number): AbortSignal {
@@ -873,12 +888,11 @@ export function App(): React.JSX.Element {
   // setFileMsg is a state setter, the same on every render
   const replacements = useRef(createReplacements((msg) => setFileMsg(msg)))
   const claimCanvas = (): Claim => replacements.current.claim()
-  // The server holds a saved layout this canvas never showed (the
-  // restore at start gave way to an edit), so a Save asks first.
-  const unseenSaved = useRef(false)
-  // Saves that reached the server; one after the restore started means
-  // the copy it read is gone anyway.
-  const serverWrites = useRef(0)
+  // What this canvas knows of the layout saved on the SK server. Only
+  // when there is none or it was shown here (or written from here) may
+  // a Save go ahead without asking and a Push save over it; this holds
+  // whichever Load, import or edit took the canvas first.
+  const savedCopy = useRef<SavedCopy>('reading')
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -890,35 +904,39 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const claim = claimCanvas()
     const edited = editedSince()
-    const writes = serverWrites.current
     // no deadline: nothing older waits for it, and a slow server's
     // layout still comes up
     void loadSavedLayout()
       .then((saved) => {
         if (!saved) {
+          savedCopy.current = 'known'
           claim.none('')
           return
         }
         // a layout that cannot be read fails here, before it takes over
         checkLayout(saved)
+        // a Load or a save meanwhile already settled it
+        if (savedCopy.current === 'reading') savedCopy.current = 'unseen'
         // an edit made before the saved layout arrived stays; `note` is
         // what a Load or import that stepped aside meanwhile said
         claim.land((note) => {
           if (edited()) {
             // a save meanwhile replaced the copy read here: nothing to
             // protect or bring back, and its own message stays
-            if (serverWrites.current !== writes) return ''
-            unseenSaved.current = true
+            if (savedCopy.current !== 'unseen') return ''
             return 'the saved layout was not restored, as the canvas was edited first; Load brings it back'
           }
           adoptLayoutRef.current?.(saved)
+          savedCopy.current = 'known'
           // quiet unless a Load or import that stepped aside said something
           if (note) setFileMsg(`${note}restored the saved layout`)
           return undefined
         })
       })
       .catch(() => {
-        /* nothing to restore — leave the empty default */
+        // nothing to restore: leave the empty default, but the server may
+        // still hold a layout this canvas cannot show
+        if (savedCopy.current === 'reading') savedCopy.current = 'unread'
         claim.none('')
       })
   }, [])
@@ -1479,21 +1497,11 @@ export function App(): React.JSX.Element {
           ) {
             return w
           }
-          const cur = w.display ?? {}
-          const merged = {
-            unit: cur.unit && cur.unit !== '' ? cur.unit : d.unit,
-            scale:
-              cur.scale !== undefined && cur.scale !== 1 ? cur.scale : d.scale,
-            offset:
-              cur.offset !== undefined && cur.offset !== 0
-                ? cur.offset
-                : d.offset,
-            decimals:
-              cur.decimals !== undefined && cur.decimals !== 1
-                ? cur.decimals
-                : d.decimals
-          }
-          return { ...w, display: merged } as Widget
+          // a unit cleared while the fetch ran stays cleared
+          return {
+            ...w,
+            display: fillBoundDisplay(w.display, d)
+          } as Widget
         })
       }))
     })
@@ -1543,25 +1551,7 @@ export function App(): React.JSX.Element {
           const bars2 = wid.bars.map((b, j) => {
             // The bind may have been retyped before the fetch resolved.
             if (j !== i || b.bind !== bind) return b
-            const cur = b.display ?? {}
-            return {
-              ...b,
-              display: {
-                unit: cur.unit && cur.unit !== '' ? cur.unit : d.unit,
-                scale:
-                  cur.scale !== undefined && cur.scale !== 1
-                    ? cur.scale
-                    : d.scale,
-                offset:
-                  cur.offset !== undefined && cur.offset !== 0
-                    ? cur.offset
-                    : d.offset,
-                decimals:
-                  cur.decimals !== undefined && cur.decimals !== 1
-                    ? cur.decimals
-                    : d.decimals
-              }
-            }
+            return { ...b, display: fillBoundDisplay(b.display, d) }
           })
           return { ...wid, bars: bars2 }
         })
@@ -1600,7 +1590,7 @@ export function App(): React.JSX.Element {
           ...scr,
           widgets: scr.widgets.map((w) =>
             w.id === id && w.type === 'trend' && w.bind2 === bind
-              ? { ...w, display2: fillDisplay(w.display2, d) }
+              ? { ...w, display2: fillBoundDisplay(w.display2, d) }
               : w
           )
         }))
@@ -1980,10 +1970,10 @@ export function App(): React.JSX.Element {
 
   const onSave = async (): Promise<void> => {
     setFileMsg(null)
-    if (unseenSaved.current) {
+    const ask = SAVE_OVER[savedCopy.current]
+    if (ask) {
       setPendingConfirm({
-        message:
-          'The layout saved on the SK server was never loaded here. Save over it?',
+        message: ask,
         action: 'save',
         run: () => void saveToServer()
       })
@@ -1996,8 +1986,7 @@ export function App(): React.JSX.Element {
     try {
       // the canvas as it is now: a confirmation may have waited
       await saveLayout(layoutDocRef.current)
-      serverWrites.current++
-      unseenSaved.current = false
+      savedCopy.current = 'known'
       setFileMsg('saved to SK server')
     } catch (e) {
       setFileMsg(`save failed: ${e instanceof Error ? e.message : String(e)}`)
@@ -2023,6 +2012,7 @@ export function App(): React.JSX.Element {
     try {
       const saved = await loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
       if (!saved) {
+        savedCopy.current = 'known'
         nothing('no saved layout on server')
         return
       }
@@ -2032,7 +2022,7 @@ export function App(): React.JSX.Element {
         // an import or a generation
         if (edited()) return 'load: dropped, the layout changed meanwhile'
         adoptLayoutRef.current?.(saved)
-        unseenSaved.current = false
+        savedCopy.current = 'known'
         setFileMsg(`${note}loaded from SK server`)
         return undefined
       })
@@ -2208,6 +2198,10 @@ export function App(): React.JSX.Element {
   }
 
   const onPush = async (): Promise<void> => {
+    // the push sends the layout as it is now; a Load or an edit before
+    // the panel answered leaves the server's copy alone, as it would get
+    // what the panel got, not the canvas
+    const edited = editedSince()
     setPushErr(null)
     setPushResult(null)
     // Refuse to push to a device whose firmware predates the fixes
@@ -2375,16 +2369,19 @@ export function App(): React.JSX.Element {
       // Persist on successful device push (not on validation failure).
       // Save errors are non-fatal — surface but don't overwrite the
       // push success message.
-      if (r.ok && unseenSaved.current) {
+      if (r.ok && edited()) {
+        setFileMsg(
+          'pushed; not saved on the SK server, as the layout changed during the push'
+        )
+      } else if (r.ok && savedCopy.current !== 'known') {
         // the server's own copy was never shown here; Save asks first
         setFileMsg(
-          'pushed; not saved on the SK server, whose saved layout was never loaded here'
+          'pushed; not saved on the SK server, whose saved layout was never shown here'
         )
       } else if (r.ok) {
         try {
           await saveLayout(layoutDoc)
-          serverWrites.current++
-          unseenSaved.current = false
+          savedCopy.current = 'known'
         } catch (e) {
           // eslint-disable-next-line no-console
           console.warn('layout saved on device but failed to persist on SK:', e)

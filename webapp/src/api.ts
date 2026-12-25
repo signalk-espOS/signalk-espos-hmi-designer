@@ -667,6 +667,29 @@ export function fillDisplay(
   }
 }
 
+/** fillDisplay for a bind whose metadata arrives while the block may
+ *  be edited: a unit cleared by hand stays cleared, with its scale and
+ *  offset. Only an old widget's '' / 1 / 0 block, which withDisplay
+ *  never writes, is filled. */
+export function fillBoundDisplay(
+  cur: DisplayConfig | undefined,
+  d: DisplayDefaults
+): DisplayConfig {
+  if (
+    cur?.unit === '' &&
+    cur.scale !== undefined &&
+    !(cur.scale === 1 && cur.offset === 0)
+  )
+    return {
+      ...cur,
+      decimals:
+        cur.decimals !== undefined && cur.decimals !== 1
+          ? cur.decimals
+          : d.decimals
+    }
+  return fillDisplay(cur, d)
+}
+
 /** fillDisplay for a layout coming back from a save: a block with a unit
  *  and a scale was written on purpose (an import, the inspector), so only
  *  what it leaves out is filled. A unit with the server's scale would
