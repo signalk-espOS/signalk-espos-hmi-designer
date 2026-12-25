@@ -1992,10 +1992,12 @@ export function App(): React.JSX.Element {
     }
     // A panel shows the title for an icon name it does not know, so the
     // names must come from the panel being pushed to. One screen draws
-    // no strip: its icon and the label mode then wait in the layout and
-    // are left out of the copy for a panel that does not list them.
+    // no strip, and a strip too low for the smallest icon draws titles:
+    // the icons and the label mode then wait in the layout and are left
+    // out of the copy for a panel that does not list them.
     const panelSays = hello !== null && connectedUrl === deviceUrl
-    const badIcon = showTabStrip
+    const stripShowsIcons = showTabStrip && tabFace.fits
+    const badIcon = stripShowsIcons
       ? layoutDoc.screens.find(
           (s) =>
             s.icon !== undefined && !(panelSays && iconNames.includes(s.icon))
@@ -2013,7 +2015,7 @@ export function App(): React.JSX.Element {
     }
     // The label mode matters only to a tab with an icon.
     if (
-      showTabStrip &&
+      stripShowsIcons &&
       layoutDoc.screens.some((s) => s.icon !== undefined) &&
       layoutDoc.tab_strip_labels !== undefined &&
       !(panelSays && labelModes.includes(layoutDoc.tab_strip_labels))
