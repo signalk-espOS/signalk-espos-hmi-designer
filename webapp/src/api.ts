@@ -506,11 +506,15 @@ export async function fetchPathMeta(skPath: string): Promise<PathMeta | null> {
  *  failure throws, so a caller that relies on the server's units can
  *  say which readings it could not ask about. */
 export async function fetchPathMetaOrFail(
-  skPath: string
+  skPath: string,
+  signal?: AbortSignal
 ): Promise<PathMeta | null> {
   if (!skPath || skPath.startsWith('@')) return null
   const slashed = skPath.replace(/\./g, '/')
-  const r = await fetch(`/signalk/v1/api/vessels/self/${slashed}/meta`)
+  const r = await fetch(
+    `/signalk/v1/api/vessels/self/${slashed}/meta`,
+    signal ? { signal } : undefined
+  )
   if (r.status === 404) return null
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   return (await r.json()) as PathMeta

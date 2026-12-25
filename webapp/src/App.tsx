@@ -588,6 +588,18 @@ function shortDeviceName(
 
 /* ---------- the app ---------- */
 
+/** How long Generate and a SKip import wait for the server's units;
+ *  what has not come by then counts as not read. */
+const META_DEADLINE_MS = 15_000
+
+/** Aborts after `ms`; AbortSignal.timeout is missing from older
+ *  tablet browsers. */
+function deadlineSignal(ms: number): AbortSignal {
+  const c = new AbortController()
+  setTimeout(() => c.abort(), ms)
+  return c.signal
+}
+
 /** Names the readings whose server units could not be read, so they
  *  can be checked or generated again once the server answers. */
 function unreadNote(unread: string[]): string {
@@ -828,15 +840,16 @@ export function App(): React.JSX.Element {
           claim.none('')
           return
         }
+        // a layout that cannot be migrated fails here, before it takes over
+        migrateLayout(saved)
         // an edit made before the saved layout arrived stays; `note` is
         // what a Load or import that stepped aside meanwhile said
         claim.land((note) => {
-          if (edited()) {
-            if (note) setFileMsg(`${note}the saved layout was not restored`)
-            return
-          }
+          // quiet unless a Load or import that stepped aside said something
+          if (edited()) return note ? 'the saved layout was not restored' : ''
           adoptLayoutRef.current?.(saved)
           if (note) setFileMsg(`${note}restored the saved layout`)
+          return undefined
         })
       })
       .catch(() => {
@@ -1917,15 +1930,14 @@ export function App(): React.JSX.Element {
         nothing('no saved layout on server')
         return
       }
+      migrateLayout(saved)
       claim.land((note) => {
         // an edit made while the server answered wins, as it does over
         // an import or a generation
-        if (edited()) {
-          setFileMsg(`${note}load: dropped, the layout changed meanwhile`)
-          return
-        }
+        if (edited()) return 'load: dropped, the layout changed meanwhile'
         adoptLayoutRef.current?.(saved)
         setFileMsg(`${note}loaded from SK server`)
+        return undefined
       })
     } catch (e) {
       nothing(`load failed: ${e instanceof Error ? e.message : String(e)}`)
@@ -1958,7 +1970,6 @@ export function App(): React.JSX.Element {
     const startTarget = targetRef.current
     const edited = editedSince()
     const claim = claimCanvas()
-    const settle = (land: (note: string) => void): void => claim.land(land)
     const changed = (): string | null =>
       layoutOps.current !== startOps
         ? 'the layout changed meanwhile'
@@ -1994,11 +2005,13 @@ export function App(): React.JSX.Element {
             )
           ]
           const units = new Map<string, DisplayDefaults>()
+          // a server that stops answering holds a Load behind this no longer
+          const deadline = deadlineSignal(META_DEADLINE_MS)
           for (let i = 0; i < wanted.length; i += 8) {
             const batch = wanted.slice(i, i + 8)
             const got = await Promise.all(
               batch.map((p) =>
-                fetchPathMetaOrFail(p).catch(() => {
+                fetchPathMetaOrFail(p, deadline).catch(() => {
                   unread.push(p)
                   return null
                 })
@@ -2052,13 +2065,11 @@ export function App(): React.JSX.Element {
               undrawnNote(undrawn, 'shown as the file sets them')
           )
         }
-        settle((note) => {
+        claim.land((note) => {
           const why = changed()
-          if (why) {
-            setFileMsg(`${note}import: dropped, ${why}`)
-            return
-          }
+          if (why) return `import: dropped, ${why}`
           adoptKip(note)
+          return undefined
         })
         return
       }
@@ -2068,16 +2079,14 @@ export function App(): React.JSX.Element {
       }
       // a layout that cannot be migrated fails here, before it takes over
       migrateLayout(parsed)
-      settle((note) => {
+      claim.land((note) => {
         // a layout file replaces the settings too
         const why =
           changed() ?? (edited() ? 'the settings changed meanwhile' : null)
-        if (why) {
-          setFileMsg(`${note}import: dropped, ${why}`)
-          return
-        }
+        if (why) return `import: dropped, ${why}`
         adoptLayout(parsed)
         setFileMsg(`${note}imported ${file.name}`)
+        return undefined
       })
     } catch (e) {
       const msg = `import failed: ${e instanceof Error ? e.message : String(e)}`
@@ -2401,12 +2410,14 @@ export function App(): React.JSX.Element {
     const meta = new Map<string, PathMeta>()
     const unread: string[] = []
     const undrawn: string[] = []
+    // A server that stops answering holds a Load behind this no longer.
+    const deadline = deadlineSignal(META_DEADLINE_MS)
     // A few at a time: a boat can list a hundred readings.
     for (let i = 0; i < wanted.length; i += 8) {
       const batch = wanted.slice(i, i + 8)
       const got = await Promise.all(
         batch.map((p) =>
-          fetchPathMetaOrFail(p).catch(() => {
+          fetchPathMetaOrFail(p, deadline).catch(() => {
             unread.push(p)
             return null
           })
@@ -2432,28 +2443,23 @@ export function App(): React.JSX.Element {
       claim.none(msg)
       return
     }
-    const land = (note: string): void => {
+    const land = (note: string): string | undefined => {
       // Any change to the pages while the units were read wins over this.
       const now = layoutDocRef.current
-      if (layoutOps.current !== startOps) {
-        setFileMsg(`${note}generate: dropped, the layout changed meanwhile`)
-        return
-      }
-      if (targetRef.current !== startTarget) {
-        setFileMsg(`${note}generate: dropped, the display changed meanwhile`)
-        return
-      }
+      if (layoutOps.current !== startOps)
+        return 'generate: dropped, the layout changed meanwhile'
+      if (targetRef.current !== startTarget)
+        return 'generate: dropped, the display changed meanwhile'
       // The settings as they are now: they may have changed meanwhile.
       adoptLayout({ ...now, screens: made }, true)
       const count = made.reduce((n, s) => n + s.widgets.length, 0)
       setFileMsg(
         `${note}generated ${made.length} pages with ${count} widgets` +
-          (skipped.length > 0
-            ? `; no room for ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`
-            : '') +
+          pathsNote('no room', skipped, 'left out') +
           unreadNote(unread) +
           undrawnNote(undrawn, 'shown in boat units instead')
       )
+      return undefined
     }
     claim.land(land)
   }

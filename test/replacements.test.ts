@@ -5,7 +5,10 @@ describe('createReplacements', () => {
   it('lands a lone claim at once', () => {
     const r = createReplacements(() => undefined)
     const got: string[] = []
-    r.claim().land((n) => got.push(`a:${n}`))
+    r.claim().land((n) => {
+      got.push(`a:${n}`)
+      return undefined
+    })
     expect(got).toEqual(['a:'])
   })
 
@@ -15,8 +18,14 @@ describe('createReplacements', () => {
     const load = r.claim()
     const imp = r.claim()
     expect(load.newest()).toBe(false)
-    imp.land(() => got.push('import'))
-    load.land(() => got.push('load'))
+    imp.land(() => {
+      got.push('import')
+      return undefined
+    })
+    load.land(() => {
+      got.push('load')
+      return undefined
+    })
     expect(got).toEqual(['import'])
   })
 
@@ -27,7 +36,10 @@ describe('createReplacements', () => {
     const imp = r.claim()
     imp.none('import failed: bad')
     expect(got).toEqual([])
-    load.land((n) => got.push(`${n}loaded`))
+    load.land((n) => {
+      got.push(`${n}loaded`)
+      return undefined
+    })
     expect(got).toEqual(['import failed: bad; loaded'])
   })
 
@@ -36,7 +48,10 @@ describe('createReplacements', () => {
     const got: string[] = []
     const load = r.claim()
     const imp = r.claim()
-    load.land((n) => got.push(`${n}loaded`))
+    load.land((n) => {
+      got.push(`${n}loaded`)
+      return undefined
+    })
     expect(got).toEqual([])
     imp.none('import failed: bad')
     expect(got).toEqual(['import failed: bad; loaded'])
@@ -50,7 +65,10 @@ describe('createReplacements', () => {
     const b = r.claim()
     a.none('a failed')
     b.none('b failed')
-    load.land((n) => got.push(`${n}loaded`))
+    load.land((n) => {
+      got.push(`${n}loaded`)
+      return undefined
+    })
     expect(got).toEqual(['a failed; b failed; loaded'])
   })
 
@@ -60,8 +78,14 @@ describe('createReplacements', () => {
     const load = r.claim()
     const gen = r.claim()
     const imp = r.claim()
-    load.land(() => got.push('load'))
-    gen.land((n) => got.push(`${n}generated`))
+    load.land(() => {
+      got.push('load')
+      return undefined
+    })
+    gen.land((n) => {
+      got.push(`${n}generated`)
+      return undefined
+    })
     expect(got).toEqual([])
     imp.none('import failed')
     expect(got).toEqual(['import failed; generated'])
@@ -71,10 +95,19 @@ describe('createReplacements', () => {
     const r = createReplacements(() => undefined)
     const got: string[] = []
     const old = r.claim()
-    r.claim().land(() => got.push('new'))
+    r.claim().land(() => {
+      got.push('new')
+      return undefined
+    })
     old.none('late')
-    old.land(() => got.push('old'))
-    r.claim().land(() => got.push('next'))
+    old.land(() => {
+      got.push('old')
+      return undefined
+    })
+    r.claim().land(() => {
+      got.push('next')
+      return undefined
+    })
     expect(got).toEqual(['new', 'next'])
   })
 
@@ -88,5 +121,77 @@ describe('createReplacements', () => {
     expect(said).toEqual([])
     load.none('no saved layout on server')
     expect(said).toEqual(['no saved layout on server; import failed: bad'])
+  })
+
+  it('hands the canvas back when the newer claim declines its answer', () => {
+    const said: string[] = []
+    const r = createReplacements((m) => said.push(m))
+    const got: string[] = []
+    const load = r.claim()
+    const gen = r.claim()
+    gen.land(() => 'generate: dropped, the display changed meanwhile')
+    // the decline shows while the Load still waits
+    expect(said).toEqual(['generate: dropped, the display changed meanwhile'])
+    load.land((n) => {
+      got.push(`${n}loaded`)
+      return undefined
+    })
+    expect(got).toEqual([
+      'generate: dropped, the display changed meanwhile; loaded'
+    ])
+  })
+
+  it('lands an answered Load when the newer claim declines', () => {
+    const r = createReplacements(() => undefined)
+    const got: string[] = []
+    const load = r.claim()
+    const imp = r.claim()
+    load.land((n) => {
+      got.push(`${n}loaded`)
+      return undefined
+    })
+    imp.land(() => 'import: dropped, the display changed meanwhile')
+    expect(got).toEqual([
+      'import: dropped, the display changed meanwhile; loaded'
+    ])
+  })
+
+  it('reports a decline when no claim before it is left', () => {
+    const said: string[] = []
+    const r = createReplacements((m) => said.push(m))
+    r.claim().land(() => 'load: dropped, the layout changed meanwhile')
+    expect(said).toEqual(['load: dropped, the layout changed meanwhile'])
+  })
+
+  it('takes a declined claim out of the race for good', () => {
+    const r = createReplacements(() => undefined)
+    const got: string[] = []
+    const load = r.claim()
+    const gen = r.claim()
+    gen.land(() => 'dropped')
+    gen.land(() => {
+      got.push('gen')
+      return undefined
+    })
+    load.land(() => {
+      got.push('load')
+      return undefined
+    })
+    expect(got).toEqual(['load'])
+  })
+
+  it('hands the canvas on when taking an answer over throws', () => {
+    const r = createReplacements(() => undefined)
+    const got: string[] = []
+    const load = r.claim()
+    const newer = r.claim()
+    newer.land(() => {
+      throw new Error('bad layout')
+    })
+    load.land((n) => {
+      got.push(`${n}loaded`)
+      return undefined
+    })
+    expect(got).toEqual(['not shown: bad layout; loaded'])
   })
 })
