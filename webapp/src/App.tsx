@@ -71,8 +71,13 @@ import {
   panelThemeModes,
   resolvePanelTheme,
   tabStripModes,
+  tabIconNames,
+  tabStripLabelModes,
+  tabIconFace,
   fontSizeOptions,
   type PanelThemeMode,
+  type TabIconArt,
+  type TabStripLabels,
   type TabStripMode
 } from './schema'
 
@@ -463,9 +468,48 @@ function applyGrid(
  *
  *  The × close button stops propagation so a click on it never
  *  triggers the tab switch or starts a drag. */
+/** A loaded screen keeps its icon only as a name: anything else would
+ *  break the settings that clear it. */
+function saneIcon(s: Screen): Screen {
+  const icon: unknown = s.icon
+  if (icon === undefined || (typeof icon === 'string' && icon !== '')) return s
+  const out = { ...s }
+  delete out.icon
+  return out
+}
+
+/** A tab icon drawn from the renderer bundle's artwork, in the text
+ *  colour. Nothing when the bundle has none for it. */
+function TabIcon({
+  art,
+  px
+}: {
+  art: TabIconArt | undefined
+  /** Device pixels, as on the panel; left out, the CSS sizes it. */
+  px?: number
+}): React.JSX.Element {
+  const style = px !== undefined ? { width: px, height: px } : undefined
+  if (!art)
+    return <span className="tab-icon" style={style} aria-hidden="true" />
+  return (
+    <svg
+      className="tab-icon"
+      style={style}
+      viewBox={art.viewBox}
+      aria-hidden="true"
+    >
+      <path d={art.d} fill="currentColor" />
+    </svg>
+  )
+}
+
 function SortableTab(props: {
   id: string
   title: string
+  /** Drawn above the title, or alone when `showTitle` is false. */
+  icon?: TabIconArt
+  iconPx?: number
+  showTitle: boolean
   active: boolean
   showClose: boolean
   onActivate: () => void
@@ -491,13 +535,17 @@ function SortableTab(props: {
     <button
       ref={setNodeRef}
       style={style}
-      className={`tab ${props.active ? 'active' : ''}`}
+      className={`tab ${props.active ? 'active' : ''}${props.icon ? ' with-icon' : ''}`}
       onClick={props.onActivate}
       title={props.id}
+      aria-label={props.title || props.id}
       {...attributes}
       {...listeners}
     >
-      {props.title || props.id}
+      {props.icon && <TabIcon art={props.icon} px={props.iconPx} />}
+      {props.showTitle && (
+        <span className="tab-title">{props.title || props.id}</span>
+      )}
       {props.showClose && (
         <span
           className="tab-x"
@@ -630,6 +678,11 @@ export function App(): React.JSX.Element {
   const [activeIdx, setActiveIdx] = useState<number>(0)
   const [statusOverlay, setStatusOverlay] = useState<boolean>(true)
   const [tabStrip, setTabStrip] = useState<TabStripMode>('fixed')
+  const [tabLabels, setTabLabels] = useState<TabStripLabels>('below')
+  // From the renderer bundle, which carries the panel's icon artwork.
+  const [iconArt, setIconArt] = useState<Map<string, TabIconArt>>(
+    () => new Map()
+  )
   // Kept from a loaded layout so a save does not drop it.
   const [tabStripHeightCfg, setTabStripHeightCfg] = useState<
     number | undefined
@@ -851,6 +904,7 @@ export function App(): React.JSX.Element {
       name: 'Designer',
       status_overlay: statusOverlay,
       ...(tabStrip !== 'fixed' ? { tab_strip: tabStrip } : {}),
+      ...(tabLabels !== 'below' ? { tab_strip_labels: tabLabels } : {}),
       ...(tabStripHeightCfg !== undefined
         ? { tab_strip_height: tabStripHeightCfg }
         : {}),
@@ -865,6 +919,7 @@ export function App(): React.JSX.Element {
       screens,
       statusOverlay,
       tabStrip,
+      tabLabels,
       tabStripHeightCfg,
       notifConfig,
       displayConfig,
@@ -898,6 +953,17 @@ export function App(): React.JSX.Element {
   const tabOverlay = showTabStrip && tabStrip === 'overlay-bottom'
   const tabStripSpace = showTabStrip && !tabOverlay ? tabStripHeight : 0
   const tabModes = useMemo(() => tabStripModes(hello), [hello])
+  const tabFace = tabIconFace(tabStripHeight, tabLabels)
+  const canvasTabFace = (
+    s: Screen
+  ): { icon?: TabIconArt; iconPx?: number; showTitle: boolean } => {
+    const art =
+      s.icon !== undefined && tabFace.fits ? iconArt.get(s.icon) : undefined
+    if (!art) return { showTitle: true }
+    return { icon: art, iconPx: tabFace.iconPx, showTitle: tabFace.titles }
+  }
+  const iconNames = useMemo(() => tabIconNames(hello), [hello])
+  const labelModes = useMemo(() => tabStripLabelModes(hello), [hello])
   const themeModes = useMemo(() => panelThemeModes(hello), [hello])
   const shownTheme = resolvePanelTheme(themeConfig, previewTheme)
   const tabBelowOffset = tabStripHeight + TAB_BELOW_GAP
@@ -1149,6 +1215,29 @@ export function App(): React.JSX.Element {
       if (!cur) return prev
       const out = [...prev]
       out[idx] = { ...cur, title }
+      return out
+    })
+  }
+
+  // "Title only" first, then an icon the panel does not list (so it can
+  // be seen and cleared), then the panel's own.
+  const iconChoices: (string | undefined)[] = [
+    undefined,
+    ...(screen.icon !== undefined && !iconNames.includes(screen.icon)
+      ? [screen.icon]
+      : []),
+    ...iconNames
+  ]
+
+  const setScreenIcon = (idx: number, icon: string | undefined): void => {
+    setScreens((prev) => {
+      const cur = prev[idx]
+      if (!cur) return prev
+      const out = [...prev]
+      const next: Screen = { ...cur }
+      if (icon) next.icon = icon
+      else delete next.icon
+      out[idx] = next
       return out
     })
   }
@@ -1765,7 +1854,7 @@ export function App(): React.JSX.Element {
     const l = migrateLayout(raw)
     setScreens(
       l.screens.length > 0
-        ? l.screens
+        ? l.screens.map(saneIcon)
         : [{ id: 'main', title: 'Main', widgets: [] }]
     )
     setActiveIdx(0)
@@ -1782,6 +1871,7 @@ export function App(): React.JSX.Element {
     // A mode this designer does not know would leave the select, the
     // canvas and the saved JSON disagreeing.
     setTabStrip(l.tab_strip === 'overlay-bottom' ? 'overlay-bottom' : 'fixed')
+    setTabLabels(l.tab_strip_labels === 'none' ? 'none' : 'below')
     setNotifConfig(l.notifications)
     setDisplayConfig(l.display)
     setThemeConfig(l.theme)
@@ -1928,6 +2018,36 @@ export function App(): React.JSX.Element {
               'need a panel that lists that mode.'
           : `This panel cannot draw the tab strip as "${layoutDoc.tab_strip}". ` +
               'Set tabs to fixed, or update the panel firmware.'
+      )
+      return
+    }
+    // A panel shows the title for an icon name it does not know, so the
+    // names must come from the panel being pushed to.
+    const panelSays = hello !== null && connectedUrl === deviceUrl
+    const badIcon = layoutDoc.screens.find(
+      (s) => s.icon !== undefined && !(panelSays && iconNames.includes(s.icon))
+    )
+    if (badIcon) {
+      setPushErr(
+        panelSays
+          ? `This panel has no tab icon "${badIcon.icon}" (screen "${badIcon.title}"). ` +
+              'Pick another icon, or update the panel firmware.'
+          : `Connect to this panel first: screen "${badIcon.title}" has a tab icon, ` +
+              'which needs a panel that lists it.'
+      )
+      return
+    }
+    // One screen draws no strip, so the label mode does not matter there.
+    if (
+      showTabStrip &&
+      layoutDoc.tab_strip_labels !== undefined &&
+      !(panelSays && labelModes.includes(layoutDoc.tab_strip_labels))
+    ) {
+      setPushErr(
+        panelSays
+          ? `This panel cannot show tab icons as "${layoutDoc.tab_strip_labels}". ` +
+              'Show the titles under the icons, or update the panel firmware.'
+          : 'Connect to this panel first: icons without titles need a panel that lists them.'
       )
       return
     }
@@ -2445,6 +2565,78 @@ export function App(): React.JSX.Element {
           onChange={(e) => renameScreen(activeIdx, e.target.value)}
         />
       </label>
+      {(iconNames.length > 0 || screen.icon !== undefined) && (
+        <div className="tab-icon-field">
+          <span>icon on its tab</span>
+          <div
+            className="tab-icon-grid"
+            role="radiogroup"
+            aria-label="Icon on this screen's tab"
+            onKeyDown={(e) => {
+              // Arrow keys move the choice, as in any radio group.
+              const step =
+                e.key === 'ArrowRight' || e.key === 'ArrowDown'
+                  ? 1
+                  : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+                    ? -1
+                    : 0
+              if (step === 0) return
+              e.preventDefault()
+              const at = iconChoices.indexOf(screen.icon)
+              const n = iconChoices.length
+              const next = (at + step + n) % n
+              setScreenIcon(activeIdx, iconChoices[next])
+              const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>(
+                'button[role="radio"]'
+              )
+              btns[next]?.focus()
+            }}
+          >
+            {iconChoices.map((name) => {
+              const on = screen.icon === name
+              return (
+                <button
+                  type="button"
+                  role="radio"
+                  key={name ?? ''}
+                  aria-checked={on}
+                  tabIndex={on ? 0 : -1}
+                  className={on ? 'on' : ''}
+                  title={
+                    name === undefined || iconNames.includes(name)
+                      ? name
+                      : `${name}: the connected panel does not list this icon`
+                  }
+                  onClick={() => setScreenIcon(activeIdx, name)}
+                >
+                  {name === undefined ? (
+                    <span className="tab-icon-none" aria-hidden="true">
+                      Aa
+                    </span>
+                  ) : (
+                    <TabIcon art={iconArt.get(name)} />
+                  )}
+                  <span className="tab-icon-name">{name ?? 'title only'}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+      {(labelModes.length > 1 || tabLabels !== 'below') && (
+        <label title="What a tab with an icon shows besides it, on every screen.">
+          tab titles with icons
+          <select
+            value={tabLabels}
+            onChange={(e) =>
+              setTabLabels(e.target.value === 'none' ? 'none' : 'below')
+            }
+          >
+            <option value="below">small, under the icon</option>
+            <option value="none">none, larger icon</option>
+          </select>
+        </label>
+      )}
       {(tabModes.length > 1 || tabStrip !== 'fixed') && (
         <label title="Where the tab strip sits when the layout has more than one screen. Overlay: the pages take the full height, a swipe up from the bottom edge shows the tabs.">
           tab strip on the panel
@@ -2737,6 +2929,9 @@ export function App(): React.JSX.Element {
                   setSelectedId(null)
                 }}
               >
+                {s.icon !== undefined && iconArt.has(s.icon) && (
+                  <TabIcon art={iconArt.get(s.icon)} />
+                )}
                 {s.title || s.id}
               </button>
             )
@@ -3508,6 +3703,7 @@ export function App(): React.JSX.Element {
               visible={previewMode === 'wasm'}
               panelTheme={previewTheme}
               onStatus={setWasmStatus}
+              onIconArt={setIconArt}
               cssScale={fitScale}
             />
             {/* Deselect on click bubbles up to the app root. */}
@@ -3656,6 +3852,7 @@ export function App(): React.JSX.Element {
                           key={s.id}
                           id={s.id}
                           title={s.title || s.id}
+                          {...canvasTabFace(s)}
                           active={i === activeIdx}
                           showClose={screens.length > 1 && i === activeIdx}
                           onActivate={() => {
