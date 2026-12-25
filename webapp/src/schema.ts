@@ -1043,3 +1043,30 @@ export function layoutWithoutUnadvertisedHistory(
     }))
   }
 }
+
+/** The layout without tab icons and a label mode the panel does not
+ *  list. The push refuses them where a strip would show them, so what
+ *  is left out here is what no tab draws. */
+export function layoutWithoutUnadvertisedTabFaces(
+  layout: Layout,
+  hello: HelloResponse | null | undefined
+): Layout {
+  const names = tabIconNames(hello)
+  const modes = tabStripLabelModes(hello)
+  const out: Layout = {
+    ...layout,
+    screens: layout.screens.map((s) => {
+      if (s.icon === undefined || names.includes(s.icon)) return s
+      const next = { ...s }
+      delete next.icon
+      return next
+    })
+  }
+  if (
+    out.tab_strip_labels !== undefined &&
+    !modes.includes(out.tab_strip_labels)
+  ) {
+    delete out.tab_strip_labels
+  }
+  return out
+}

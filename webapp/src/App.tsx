@@ -117,6 +117,7 @@ import type {
 } from './schema'
 import {
   layoutWithoutUnadvertisedHistory,
+  layoutWithoutUnadvertisedTabFaces,
   withoutUnadvertisedHistory
 } from './schema'
 import './app.css'
@@ -1990,11 +1991,16 @@ export function App(): React.JSX.Element {
       return
     }
     // A panel shows the title for an icon name it does not know, so the
-    // names must come from the panel being pushed to.
+    // names must come from the panel being pushed to. One screen draws
+    // no strip: its icon and the label mode then wait in the layout and
+    // are left out of the copy for a panel that does not list them.
     const panelSays = hello !== null && connectedUrl === deviceUrl
-    const badIcon = layoutDoc.screens.find(
-      (s) => s.icon !== undefined && !(panelSays && iconNames.includes(s.icon))
-    )
+    const badIcon = showTabStrip
+      ? layoutDoc.screens.find(
+          (s) =>
+            s.icon !== undefined && !(panelSays && iconNames.includes(s.icon))
+        )
+      : undefined
     if (badIcon) {
       setPushErr(
         panelSays
@@ -2005,9 +2011,10 @@ export function App(): React.JSX.Element {
       )
       return
     }
-    // One screen draws no strip, so the label mode does not matter there.
+    // The label mode matters only to a tab with an icon.
     if (
       showTabStrip &&
+      layoutDoc.screens.some((s) => s.icon !== undefined) &&
       layoutDoc.tab_strip_labels !== undefined &&
       !(panelSays && labelModes.includes(layoutDoc.tab_strip_labels))
     ) {
@@ -2122,7 +2129,10 @@ export function App(): React.JSX.Element {
       )
       return
     }
-    const payload = layoutWithoutUnadvertisedHistory(withVoice, targetHello)
+    const payload = layoutWithoutUnadvertisedTabFaces(
+      layoutWithoutUnadvertisedHistory(withVoice, targetHello),
+      targetHello
+    )
     try {
       const r = await pushLayout(deviceUrl, payload)
       setPushResult(r)
