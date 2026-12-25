@@ -1836,7 +1836,11 @@ export function App(): React.JSX.Element {
     // into this one on the next save or push.
     setStatusOverlay(l.status_overlay ?? true)
     setTabStripHeightCfg(
-      typeof l.tab_strip_height === 'number' && l.tab_strip_height > 0
+      // The panel reads the height as an integer and falls back to its
+      // default for anything else, so the canvas and checks must too.
+      Number.isInteger(l.tab_strip_height) &&
+        typeof l.tab_strip_height === 'number' &&
+        l.tab_strip_height > 0
         ? l.tab_strip_height
         : undefined
     )
