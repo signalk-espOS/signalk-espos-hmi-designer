@@ -2005,7 +2005,9 @@ export function App(): React.JSX.Element {
       )
       return
     }
+    // One screen draws no strip, so the label mode does not matter there.
     if (
+      showTabStrip &&
       layoutDoc.tab_strip_labels !== undefined &&
       !(panelSays && labelModes.includes(layoutDoc.tab_strip_labels))
     ) {
