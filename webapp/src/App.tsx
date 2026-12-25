@@ -796,10 +796,6 @@ export function App(): React.JSX.Element {
   // waiting on the server gives way to it, and so does the restore at
   // start.
   const replaceReq = useRef(0)
-  // Every Load, Generate or import as it starts, which is the order the
-  // user asked for them in. An import takes a slot above only once its
-  // file is one it can import, so a bad file cancels nothing.
-  const replaceStarts = useRef(0)
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -1867,7 +1863,6 @@ export function App(): React.JSX.Element {
   }
 
   const loadFromServer = async (): Promise<void> => {
-    replaceStarts.current++
     const req = ++replaceReq.current
     try {
       const saved = await loadSavedLayout()
@@ -1903,27 +1898,16 @@ export function App(): React.JSX.Element {
   const onImportFile = async (file: File): Promise<void> => {
     setFileMsg(null)
     // Taken before the file is read: an edit, a Clear, another import or
-    // a new display meanwhile wins over this one. Edits by hand only: a
-    // Load that started earlier and lands while the file is read is
-    // replaced by this import, not a reason to drop it.
-    const edits = (): number => layoutOps.current - adoptions.current
-    const startEdits = edits()
+    // a new display meanwhile wins over this one. The latest request
+    // wins even if its file turns out unusable: a Load still pending
+    // gives way to it, as it would to a valid one.
+    const startOps = layoutOps.current
     const startTarget = targetRef.current
-    const mine = ++replaceStarts.current
-    // A newer Load, Generate or import owns the canvas and the message.
-    const superseded = (): boolean => replaceStarts.current !== mine
-    // The slot that cancels an older pending Load or Generate is taken
-    // only once the file is one this can import.
-    let req = 0
-    const claim = (): boolean => {
-      if (superseded()) return false
-      req = ++replaceReq.current
-      return true
-    }
-    const lost = (): boolean =>
-      superseded() || (req !== 0 && replaceReq.current !== req)
+    const req = ++replaceReq.current
+    // a newer import or generation owns the message too
+    const superseded = (): boolean => replaceReq.current !== req
     const changed = (): string | null =>
-      edits() !== startEdits
+      layoutOps.current !== startOps
         ? 'the layout changed meanwhile'
         : targetRef.current !== startTarget
           ? 'the display changed meanwhile'
@@ -1932,7 +1916,6 @@ export function App(): React.JSX.Element {
       const text = await file.text()
       const json: unknown = JSON.parse(text)
       if (isKipConfig(json)) {
-        if (!claim()) return
         const opts = {
           pageW: displayW,
           pageH: fixedStripPageH,
@@ -1974,7 +1957,7 @@ export function App(): React.JSX.Element {
           }
           r = importKip(json, { ...opts, units: (p) => units.get(p) })
         }
-        if (lost()) return
+        if (superseded()) return
         const why = changed()
         if (why) {
           setFileMsg(`import: dropped, ${why}`)
@@ -2022,7 +2005,7 @@ export function App(): React.JSX.Element {
       }
       // a layout that cannot be migrated fails here, before it takes over
       migrateLayout(parsed)
-      if (!claim()) return
+      if (superseded()) return
       const why = changed()
       if (why) {
         setFileMsg(`import: dropped, ${why}`)
@@ -2031,7 +2014,7 @@ export function App(): React.JSX.Element {
       adoptLayout(parsed)
       setFileMsg(`imported ${file.name}`)
     } catch (e) {
-      if (lost()) return
+      if (superseded()) return
       setFileMsg(`import failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
@@ -2344,7 +2327,6 @@ export function App(): React.JSX.Element {
     const startOps = layoutOps.current
     const gen = genInputsRef.current
     const startTarget = gen.key
-    replaceStarts.current++
     const req = ++replaceReq.current
     setFileMsg('generate: reading units from the server…')
     const wanted = generateMetaPaths(gen.paths)

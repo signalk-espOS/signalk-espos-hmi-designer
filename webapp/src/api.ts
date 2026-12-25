@@ -652,13 +652,16 @@ export function withUnit(
 }
 
 /** Any inspector edit of a display block, with the same rule: a block
- *  without a unit keeps no zero offset. */
+ *  whose unit, scale or offset is set by hand and has no unit keeps no
+ *  zero offset. Other edits (decimals, font size) leave an old '' / 1 / 0
+ *  block as it was, still filled in from the server on reload. */
 export function withDisplay(
   cur: DisplayConfig | undefined,
   patch: Partial<DisplayConfig>
 ): DisplayConfig {
   const next: DisplayConfig = { ...(cur ?? {}), ...patch }
-  if (next.unit === '' && next.offset === 0) delete next.offset
+  const chosen = 'unit' in patch || 'scale' in patch || 'offset' in patch
+  if (chosen && next.unit === '' && next.offset === 0) delete next.offset
   return next
 }
 

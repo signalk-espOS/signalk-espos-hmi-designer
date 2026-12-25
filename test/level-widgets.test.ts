@@ -260,6 +260,12 @@ describe('fillRestoredDisplay', () => {
       offset: 2
     })
   })
+  it('leaves an old placeholder block to the server on other edits', () => {
+    const old = { unit: '', scale: 1, offset: 0, decimals: 1 }
+    const edited = withDisplay(old, { decimals: 2 })
+    expect(edited).toEqual({ ...old, decimals: 2 })
+    expect(fillRestoredDisplay(edited, d)).toEqual(fillDisplay(edited, d))
+  })
   it('keeps a cleared unit when the offset is set back to 0', () => {
     const back = withDisplay({ unit: '', scale: 1, offset: 2 }, { offset: 0 })
     expect(back).toEqual({ unit: '', scale: 1 })
