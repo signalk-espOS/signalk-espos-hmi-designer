@@ -343,6 +343,19 @@ export function generateScreens(
     const d = m ? deriveDisplayDefaults(m) : null
     return d ?? fallbackDisplay(path, m?.units ?? byPath.get(path)?.units)
   }
+  // A unitless reading leaves out its zero offset, which tells it from
+  // the '' / 1 / 0 block widgets used to start with, as the importer does.
+  const displayOf = (
+    path: string
+  ): { unit: string; scale: number; offset?: number; decimals: number } => {
+    const d = display(path)
+    return {
+      unit: d.unit,
+      scale: d.scale,
+      ...(d.unit === '' && d.offset === 0 ? {} : { offset: d.offset }),
+      decimals: d.decimals
+    }
+  }
 
   // Instruments first: they take the paths they draw, so no tile
   // repeats what the dial already shows.
@@ -395,7 +408,7 @@ export function generateScreens(
         type: 'wind',
         label: 'Wind',
         ...(has('environment.wind.speedApparent')
-          ? { display: display('environment.wind.speedApparent') }
+          ? { display: displayOf('environment.wind.speedApparent') }
           : {})
       })
     })
@@ -492,7 +505,7 @@ export function generateScreens(
           i,
           typeof r.label === 'string' ? r.label : r.label(m)
         )
-        const d = display(i.path)
+        const d = displayOf(i.path)
         used.add(i.path)
         items.push({
           group: r.group,
@@ -503,12 +516,7 @@ export function generateScreens(
             type: 'value',
             label,
             bind: i.path,
-            display: {
-              unit: d.unit,
-              scale: d.scale,
-              offset: d.offset,
-              decimals: d.decimals
-            }
+            display: d
           })
         })
       }

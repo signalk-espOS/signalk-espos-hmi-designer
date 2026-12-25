@@ -250,6 +250,17 @@ describe('generateScreens', () => {
 })
 
 describe('words', () => {
+  it('leaves out the zero offset of a unitless tile', () => {
+    const ws = all(
+      generateScreens([p('navigation.rateOfTurn')], {
+        ...opts,
+        kinds: new Set<WidgetKind>(['value'])
+      }).screens
+    )
+    const d = ws.find((w) => w.bind === 'navigation.rateOfTurn')?.display
+    expect(d).toEqual({ unit: '', scale: 1, decimals: 1 })
+  })
+
   it('splits ids into words', () => {
     expect(words('starboardEngine')).toBe('Starboard engine')
     expect(words('house_bank')).toBe('House bank')
