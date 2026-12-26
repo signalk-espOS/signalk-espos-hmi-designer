@@ -7,7 +7,7 @@
  *  lost connection) may still land on the server, as it does not stop a
  *  write when the browser goes, so it keeps every read stale until a
  *  save sent after it is stored. */
-export type SaveOutcome = 'saved' | 'refused' | 'unknown'
+export type SaveOutcome = 'saved' | 'unordered' | 'refused' | 'unknown'
 
 export interface ServerWrites {
   /** Call as the save is sent; the result with its outcome once it
@@ -39,7 +39,9 @@ export function createServerWrites(): ServerWrites {
         events++
         if (outcome === 'unknown') unansweredAt = events
         // the server stores saves in the order they reach it, so only a
-        // save sent after the unanswered one gave up is surely newer
+        // save sent after the unanswered one gave up is surely newer; one
+        // stored by a plugin that did not hold the order ('unordered')
+        // settles nothing
         else if (outcome === 'saved' && startedAt > unansweredAt)
           unansweredAt = -1
       }

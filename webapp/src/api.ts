@@ -318,10 +318,13 @@ export class SaveRefused extends Error {}
 const savePage = Math.random().toString(36).slice(2, 12)
 let saveSeq = 0
 
+/** Resolves once stored, with whether the plugin held the save order:
+ *  one from before it does not, so a save of this page it gave up on may
+ *  still land after this one. */
 export async function saveLayout(
   layout: Layout,
   signal?: AbortSignal
-): Promise<void> {
+): Promise<{ ordered: boolean }> {
   const r = await fetch(`${PLUGIN_BASE}/layout`, {
     method: 'PUT',
     headers: {
@@ -339,6 +342,22 @@ export async function saveLayout(
     if (r.status === 401 || r.status === 403 || storedNothing(t))
       throw new SaveRefused(msg)
     throw new Error(msg)
+  }
+  const t = await r.text().catch(() => '')
+  return { ordered: saidOrdered(t) }
+}
+
+function saidOrdered(body: string): boolean {
+  try {
+    const v = JSON.parse(body) as unknown
+    return (
+      typeof v === 'object' &&
+      v !== null &&
+      'ordered' in v &&
+      v.ordered === true
+    )
+  } catch {
+    return false
   }
 }
 

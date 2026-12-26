@@ -320,6 +320,52 @@ describe('layout persistence', () => {
     expect((await put('first:1')).status).toBe(409)
   })
 
+  it('keeps the order across a restart, for a week', async () => {
+    const put = (base: string, order: string): ReturnType<typeof fetch> =>
+      fetch(`${base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+    const first = await mount(dataDir)
+    const stored = await put(first.base, 'pageA:5')
+    expect(await stored.json()).toEqual({ ok: true, ordered: true })
+    await first.close()
+    const second = await mount(dataDir)
+    mounted = second
+    expect((await put(second.base, 'pageA:4')).status).toBe(409)
+    mounted = undefined
+    await second.close()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 8 * 24 * 3600 * 1000)
+      const third = await mount(dataDir)
+      mounted = third
+      // another page's save drops the week-old order
+      expect((await put(third.base, 'pageB:0')).status).toBe(200)
+      expect((await put(third.base, 'pageA:4')).status).toBe(200)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stores nothing while the save order cannot be read', async () => {
+    await fs.writeFile(path.join(dataDir, 'layout-order.json'), '{"pageA":')
+    const m = await mount(dataDir)
+    mounted = m
+    const res = await fetch(`${m.base}/layout`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Save-Order': 'pageA:9'
+      },
+      body: JSON.stringify({ schema: 1, widgets: [] })
+    })
+    expect(res.status).toBe(500)
+    expect(await res.json()).toMatchObject({ stored: false })
+    await expect(fs.stat(path.join(dataDir, 'layout.json'))).rejects.toThrow()
+  })
+
   it('refuses the saves a fence holds back, and only those', async () => {
     const m = await mount(dataDir)
     mounted = m

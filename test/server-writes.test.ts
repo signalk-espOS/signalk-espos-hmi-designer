@@ -67,4 +67,13 @@ describe('createServerWrites', () => {
     expect(busy()).toBe(true)
     expect(w.sinceSent()()).toBe(true)
   })
+
+  it('settles nothing by a save the plugin did not order', () => {
+    const w = createServerWrites()
+    w.start()('unknown')
+    w.start()('unordered')
+    expect(w.unanswered()).toBe(true)
+    w.start()('saved')
+    expect(w.unanswered()).toBe(false)
+  })
 })

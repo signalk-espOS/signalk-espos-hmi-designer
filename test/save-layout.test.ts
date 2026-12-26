@@ -83,4 +83,11 @@ describe('saveLayout', () => {
     expect(err).toBeInstanceOf(Error)
     expect(err).not.toBeInstanceOf(FenceUnavailable)
   })
+
+  it('says whether the plugin held the save order', async () => {
+    answer(200, '{"ok":true,"ordered":true}')
+    expect(await saveLayout(layout)).toEqual({ ordered: true })
+    answer(200, '{"ok":true}')
+    expect(await saveLayout(layout)).toEqual({ ordered: false })
+  })
 })

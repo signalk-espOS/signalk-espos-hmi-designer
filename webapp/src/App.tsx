@@ -2002,8 +2002,11 @@ export function App(): React.JSX.Element {
   const saveTracked = async (layout: Layout): Promise<void> => {
     const done = serverWrites.current.start()
     try {
-      await saveLayout(layout, deadlineSignal(SERVER_DEADLINE_MS))
-      done('saved')
+      const { ordered } = await saveLayout(
+        layout,
+        deadlineSignal(SERVER_DEADLINE_MS)
+      )
+      done(ordered ? 'saved' : 'unordered')
       // one that overlapped a save given up on settles nothing
       if (!serverWrites.current.unanswered()) setSaveWarn(null)
     } catch (e) {
@@ -2102,8 +2105,10 @@ export function App(): React.JSX.Element {
         return
       }
       if (!saved) {
-        savedCopy.current = 'known'
-        nothing('no saved layout on server')
+        // a save that could not be settled may still create the file, so
+        // Save keeps asking before it writes over one
+        if (settled !== 'unfenced') savedCopy.current = 'known'
+        nothing(`no saved layout on server${caveat}`)
         return
       }
       checkLayout(saved)
