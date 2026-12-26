@@ -32,8 +32,10 @@ const LAYOUT_FILE = 'layout.json'
 // The save order per designer page, kept beside the layout so a restart
 // does not let a save the plugin held back land.
 const ORDER_FILE = 'layout-order.json'
-// A save delayed longer than this is not still on its way.
-const ORDER_KEEP_MS = 7 * 24 * 3600 * 1000
+// The pages whose order is kept, the ones that saved last; a page drops out
+// only after this many others saved since, long after any save of it could
+// still be on its way. Counted, not timed, so a clock step drops nothing.
+const ORDER_PAGES = 1000
 
 /**
  * signalk-espos-manager's device broker (its src/broker/), present while
@@ -147,16 +149,14 @@ const plugin = (app: ServerAPI): Plugin => {
   const remote = new RemoteAccess(() => app.getDataDirPath())
   let layoutWrites: Promise<void> = Promise.resolve()
   // The highest save number per designer page (X-Save-Order) that was
-  // stored or fenced, and when; a save numbered at or below it is refused.
-  // Kept on disk for a week: dropping one sooner would let a save it holds
-  // back land. A page costs a few bytes, and only an admin can save.
-  let savedOrder: Map<string, { seq: number; at: number }> | undefined
+  // stored or fenced; a save numbered at or below it is refused. Kept on
+  // disk, in the order the pages last saved, for the last ORDER_PAGES
+  // pages: dropping one sooner would let a save it holds back land.
+  let savedOrder: Map<string, number> | undefined
   const orderFile = (): string => path.join(app.getDataDirPath(), ORDER_FILE)
-  const loadOrder = async (): Promise<
-    Map<string, { seq: number; at: number }>
-  > => {
+  const loadOrder = async (): Promise<Map<string, number>> => {
     if (savedOrder) return savedOrder
-    const loaded = new Map<string, { seq: number; at: number }>()
+    const loaded = new Map<string, number>()
     let text: string | undefined
     try {
       text = await fs.readFile(orderFile(), 'utf8')
@@ -167,32 +167,48 @@ const plugin = (app: ServerAPI): Plugin => {
     }
     if (text !== undefined) {
       const raw = JSON.parse(text) as unknown
-      if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
-        throw new Error(`${ORDER_FILE} holds no save order`)
-      for (const [page, v] of Object.entries(raw)) {
-        const e = v as { seq?: unknown; at?: unknown }
-        if (typeof e.seq !== 'number' || typeof e.at !== 'number')
-          throw new Error(`${ORDER_FILE} holds no save order`)
-        loaded.set(page, { seq: e.seq, at: e.at })
-      }
+      const bad = (): Error => new Error(`${ORDER_FILE} holds no save order`)
+      if (Array.isArray(raw)) {
+        for (const e of raw as unknown[]) {
+          if (
+            !Array.isArray(e) ||
+            typeof e[0] !== 'string' ||
+            typeof e[1] !== 'number'
+          )
+            throw bad()
+          loaded.set(e[0], e[1])
+        }
+      } else if (typeof raw === 'object' && raw !== null) {
+        // the first form, { page: { seq, at } }, from before the count
+        for (const [page, v] of Object.entries(raw)) {
+          const seq = (v as { seq?: unknown } | null)?.seq
+          if (typeof seq !== 'number') throw bad()
+          loaded.set(page, seq)
+        }
+      } else throw bad()
     }
     savedOrder = loaded
     return loaded
   }
-  // Written before the layout, so no save it refuses can land after a
-  // restart; a failed write stores nothing.
-  const raiseOrder = async (page: string, seq: number): Promise<void> => {
-    const order = await loadOrder()
-    const now = Date.now()
-    const next = new Map(order)
-    for (const [p, e] of next) if (now - e.at > ORDER_KEEP_MS) next.delete(p)
-    next.set(page, { seq, at: now })
+  const writeOrder = async (next: Map<string, number>): Promise<void> => {
     const dir = app.getDataDirPath()
     await fs.mkdir(dir, { recursive: true })
     const tmp = `${orderFile()}.tmp`
-    await fs.writeFile(tmp, JSON.stringify(Object.fromEntries(next)))
+    await fs.writeFile(tmp, JSON.stringify([...next]))
     await fs.rename(tmp, orderFile())
     savedOrder = next
+  }
+  // Sets a page's number and writes the order out; the page moves to the
+  // end, as the one that saved last.
+  const setOrder = async (page: string, seq: number): Promise<void> => {
+    const next = new Map(await loadOrder())
+    next.delete(page)
+    next.set(page, seq)
+    for (const p of next.keys()) {
+      if (next.size <= ORDER_PAGES) break
+      next.delete(p)
+    }
+    await writeOrder(next)
   }
   return {
     id: PLUGIN_ID,
@@ -347,20 +363,35 @@ const plugin = (app: ServerAPI): Plugin => {
         // would share the temporary file.
         let superseded = false
         const write = layoutWrites.then(async () => {
+          let before: Map<string, number> | undefined
           if (order) {
-            const known = (await loadOrder()).get(order.page)
-            if (known && order.seq <= known.seq) {
+            before = await loadOrder()
+            const known = before.get(order.page)
+            if (known !== undefined && order.seq <= known) {
               superseded = true
               return
             }
-            await raiseOrder(order.page, order.seq)
+            // written before the layout, so no save it refuses can land
+            // after a restart
+            await setOrder(order.page, order.seq)
           }
           const dir = app.getDataDirPath()
-          await fs.mkdir(dir, { recursive: true })
           const file = path.join(dir, LAYOUT_FILE)
           const tmp = `${file}.tmp`
-          await fs.writeFile(tmp, body)
-          await fs.rename(tmp, file)
+          try {
+            await fs.mkdir(dir, { recursive: true })
+            await fs.writeFile(tmp, body)
+            await fs.rename(tmp, file)
+          } catch (err) {
+            // nothing was stored, so the order goes back as it was (a page
+            // it dropped included) and an earlier save of the page may
+            // still land; if even this fails, the order stays as written
+            if (before)
+              await writeOrder(before).catch((e: Error) => {
+                app.error(`could not write ${ORDER_FILE}: ${e.message}`)
+              })
+            throw err
+          }
         })
         layoutWrites = write.catch(() => undefined)
         try {
@@ -393,8 +424,8 @@ const plugin = (app: ServerAPI): Plugin => {
         }
         const fence = layoutWrites.then(async () => {
           const known = (await loadOrder()).get(order.page)
-          if (!known || order.seq > known.seq)
-            await raiseOrder(order.page, order.seq)
+          if (known === undefined || order.seq > known)
+            await setOrder(order.page, order.seq)
         })
         layoutWrites = fence.catch(() => undefined)
         try {

@@ -2106,8 +2106,8 @@ export function App(): React.JSX.Element {
       }
       if (!saved) {
         // a save that could not be settled may still create the file, so
-        // Save keeps asking before it writes over one
-        if (settled !== 'unfenced') savedCopy.current = 'known'
+        // Save asks before it writes over one
+        savedCopy.current = settled === 'unfenced' ? 'unseen' : 'known'
         nothing(`no saved layout on server${caveat}`)
         return
       }
@@ -2118,7 +2118,8 @@ export function App(): React.JSX.Element {
         if (edited()) return 'load: dropped, the layout changed meanwhile'
         if (overwritten()) return dropNote
         adoptLayoutRef.current?.(saved)
-        savedCopy.current = 'known'
+        // as above: what is shown may still be replaced
+        savedCopy.current = settled === 'unfenced' ? 'unseen' : 'known'
         setFileMsg(`${note}loaded from SK server${caveat}`)
         return undefined
       })

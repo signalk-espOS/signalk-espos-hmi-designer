@@ -320,7 +320,7 @@ describe('layout persistence', () => {
     expect((await put('first:1')).status).toBe(409)
   })
 
-  it('keeps the order across a restart, for a week', async () => {
+  it('keeps the order across a restart and a clock step', async () => {
     const put = (base: string, order: string): ReturnType<typeof fetch> =>
       fetch(`${base}/layout`, {
         method: 'PUT',
@@ -331,22 +331,49 @@ describe('layout persistence', () => {
     const stored = await put(first.base, 'pageA:5')
     expect(await stored.json()).toEqual({ ok: true, ordered: true })
     await first.close()
-    const second = await mount(dataDir)
-    mounted = second
-    expect((await put(second.base, 'pageA:4')).status).toBe(409)
-    mounted = undefined
-    await second.close()
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
-      vi.setSystemTime(Date.now() + 8 * 24 * 3600 * 1000)
-      const third = await mount(dataDir)
-      mounted = third
-      // another page's save drops the week-old order
-      expect((await put(third.base, 'pageB:0')).status).toBe(200)
-      expect((await put(third.base, 'pageA:4')).status).toBe(200)
+      vi.setSystemTime(Date.now() + 30 * 24 * 3600 * 1000)
+      const second = await mount(dataDir)
+      mounted = second
+      expect((await put(second.base, 'pageB:0')).status).toBe(200)
+      expect((await put(second.base, 'pageA:4')).status).toBe(409)
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('lets an earlier save land when a later one stored nothing', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+    // a directory where the layout goes makes the rename fail
+    await fs.mkdir(path.join(dataDir, 'layout.json'))
+    expect((await put('pageA:5')).status).toBe(500)
+    await fs.rmdir(path.join(dataDir, 'layout.json'))
+    expect((await put('pageA:4')).status).toBe(200)
+  })
+
+  it('reads the save order in its first form', async () => {
+    await fs.writeFile(
+      path.join(dataDir, 'layout-order.json'),
+      JSON.stringify({ pageA: { seq: 5, at: 0 } })
+    )
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+    expect((await put('pageA:4')).status).toBe(409)
+    expect((await put('pageA:6')).status).toBe(200)
   })
 
   it('stores nothing while the save order cannot be read', async () => {
