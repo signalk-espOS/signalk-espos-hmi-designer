@@ -294,104 +294,31 @@ export async function pushLayout(
 }
 
 /**
- * Read the last-saved layout from the plugin's data dir; `layout` is null
- * if nothing has been saved yet (HTTP 404). `pending`: the plugin was
- * still storing a save when it read the copy, which that save may yet
- * replace (or create, when there is none).
+ * Read the last-saved layout from the plugin's data dir. Returns null
+ * if nothing has been saved yet (HTTP 404).
  */
 export async function loadSavedLayout(
   signal?: AbortSignal
-): Promise<{ layout: Layout | null; pending: boolean }> {
+): Promise<Layout | null> {
   const r = await fetch(
     `${PLUGIN_BASE}/layout`,
     signal ? { signal } : undefined
   )
-  const pending = r.headers.get('X-Layout-Pending') === '1'
-  if (r.status === 404) return { layout: null, pending }
+  if (r.status === 404) return null
   if (!r.ok) throw new Error(`load layout: HTTP ${r.status}`)
-  return { layout: (await r.json()) as Layout, pending }
+  return (await r.json()) as Layout
 }
 
 /** Persist a layout to the plugin's data dir (atomic write). */
-/** The server answered a save and did not store it. */
-export class SaveRefused extends Error {}
-
-/** Numbers this page's saves, so the plugin can refuse one that arrives
- *  after a later one was stored. */
-const savePage = Math.random().toString(36).slice(2, 12)
-let saveSeq = 0
-
-/** Resolves once stored, with whether the plugin held the save order:
- *  one from before it does not, so a save of this page it gave up on may
- *  still land after this one. */
-export async function saveLayout(
-  layout: Layout,
-  signal?: AbortSignal
-): Promise<{ ordered: boolean }> {
+export async function saveLayout(layout: Layout): Promise<void> {
   const r = await fetch(`${PLUGIN_BASE}/layout`, {
     method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Save-Order': `${savePage}:${saveSeq++}`
-    },
-    body: JSON.stringify(layout),
-    ...(signal ? { signal } : {})
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(layout)
   })
   if (!r.ok) {
-    const t = await r.text().catch(() => '')
-    const msg = `save layout: HTTP ${r.status} ${t}`
-    // Signal K refuses a user before the plugin; the plugin says when it
-    // stored nothing. Any other answer (a proxy's timeout) leaves it open.
-    if (r.status === 401 || r.status === 403 || storedNothing(t))
-      throw new SaveRefused(msg)
-    throw new Error(msg)
-  }
-  const t = await r.text().catch(() => '')
-  return { ordered: saidOrdered(t) }
-}
-
-function saidOrdered(body: string): boolean {
-  try {
-    const v = JSON.parse(body) as unknown
-    return (
-      typeof v === 'object' &&
-      v !== null &&
-      'ordered' in v &&
-      v.ordered === true
-    )
-  } catch {
-    return false
-  }
-}
-
-/** The plugin answered but cannot settle saves: one without the fence
- *  route, which has no save order to hold either, or a session that may
- *  no longer write. */
-export class FenceUnavailable extends Error {}
-
-/** Asks the plugin to refuse every save this page sent so far, so a read
- *  after it cannot be overtaken by one of them; resolves once it has. */
-export async function fenceSaves(signal?: AbortSignal): Promise<void> {
-  const r = await fetch(`${PLUGIN_BASE}/layout/fence`, {
-    method: 'POST',
-    headers: { 'X-Save-Order': `${savePage}:${saveSeq - 1}` },
-    ...(signal ? { signal } : {})
-  })
-  if (!r.ok) {
-    const msg = `settle saves: HTTP ${r.status}`
-    if ([401, 403, 404, 405].includes(r.status)) throw new FenceUnavailable(msg)
-    throw new Error(msg)
-  }
-}
-
-function storedNothing(body: string): boolean {
-  try {
-    const v = JSON.parse(body) as unknown
-    return (
-      typeof v === 'object' && v !== null && 'stored' in v && v.stored === false
-    )
-  } catch {
-    return false
+    const t = await r.text()
+    throw new Error(`save layout: HTTP ${r.status} ${t}`)
   }
 }
 
