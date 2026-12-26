@@ -2107,11 +2107,15 @@ export function App(): React.JSX.Element {
       claim.none(msg)
     }
     const deadline = deadlineSignal(SERVER_DEADLINE_MS)
+    // a save that starts while the fence runs, and even one refused in
+    // that time, means the canvas is newer than any read
+    const sinceStart = serverWrites.current.sinceSent()
     const settled = await settleSaves(deadline)
     const unsettled = settled !== 'settled'
-    const overwritten = unsettled
+    const sinceRead = unsettled
       ? serverWrites.current.sinceSent()
       : serverWrites.current.since()
+    const overwritten = (): boolean => sinceStart() || sinceRead()
     const caveat =
       settled === 'unfenced'
         ? '; a save that got no answer could not be settled and may still replace it on the server'
