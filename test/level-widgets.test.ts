@@ -9,7 +9,13 @@ import type {
   TrendWidget,
   Widget
 } from '../webapp/src/schema'
-import { fillDisplay } from '../webapp/src/api'
+import {
+  fillBoundDisplay,
+  fillDisplay,
+  fillRestoredDisplay,
+  withDisplay,
+  withUnit
+} from '../webapp/src/api'
 import {
   bindsOf,
   siblingBinds,
@@ -214,12 +220,130 @@ describe('fillDisplay', () => {
     expect(fillDisplay(undefined, d)).toEqual(d)
   })
   it('keeps the fields the user set', () => {
-    expect(fillDisplay({ unit: 'm/s', decimals: 2 }, d)).toEqual({
-      unit: 'm/s',
+    expect(fillDisplay({ unit: 'kn', decimals: 2 }, d)).toEqual({
+      unit: 'kn',
       scale: 1.94384,
       offset: 0,
       decimals: 2
     })
+  })
+  it("takes no conversion to the server's unit for a unit of its own", () => {
+    expect(fillDisplay({ unit: 'm/s', decimals: 2 }, d)).toEqual({
+      unit: 'm/s',
+      decimals: 2
+    })
+    expect(fillDisplay({ unit: 'm/s', scale: 1 }, d)).toEqual({
+      unit: 'm/s',
+      scale: 1,
+      decimals: 1
+    })
+  })
+})
+
+describe('fillBoundDisplay', () => {
+  const d = { unit: 'kn', scale: 1.94384, offset: 0, decimals: 2 }
+  it('keeps a unit cleared while the metadata was on its way', () => {
+    const cleared = withUnit({ scale: 1, offset: 0, decimals: 1 }, '')
+    expect(fillBoundDisplay(cleared, d)).toEqual({
+      unit: '',
+      scale: 1,
+      decimals: 2
+    })
+  })
+  it('keeps a cleared unit with an offset of its own', () => {
+    const cleared = withUnit({ unit: '°C', scale: 1, offset: -273.15 }, '')
+    expect(fillBoundDisplay(cleared, d)).toEqual({
+      unit: '',
+      scale: 1,
+      offset: -273.15,
+      decimals: 2
+    })
+  })
+  it("fills a new widget's display", () => {
+    expect(fillBoundDisplay({ scale: 1, offset: 0, decimals: 1 }, d)).toEqual(d)
+  })
+  it("converts a unit typed before the bind when it is the server's", () => {
+    expect(
+      fillBoundDisplay({ unit: 'kn', scale: 1, offset: 0, decimals: 1 }, d)
+    ).toEqual(d)
+  })
+  it("fills an old widget's '' / 1 / 0 block", () => {
+    expect(
+      fillBoundDisplay({ unit: '', scale: 1, offset: 0, decimals: 1 }, d)
+    ).toEqual(d)
+  })
+})
+
+describe('fillRestoredDisplay', () => {
+  const d = { unit: 'kn', scale: 1.94384, offset: 0, decimals: 2 }
+  it('keeps a unit and scale written on purpose', () => {
+    expect(fillRestoredDisplay({ unit: 'm/s', scale: 1 }, d)).toEqual({
+      unit: 'm/s',
+      scale: 1,
+      decimals: 2
+    })
+  })
+  it("fills a new widget's display, which has no unit", () => {
+    expect(
+      fillRestoredDisplay({ scale: 1, offset: 0, decimals: 1 }, d)
+    ).toEqual(d)
+  })
+  it("fills an old widget's '' / 1 / 0 block", () => {
+    expect(
+      fillRestoredDisplay({ unit: '', scale: 1, offset: 0, decimals: 1 }, d)
+    ).toEqual(d)
+  })
+  it('keeps a unit cleared in the inspector through a reload', () => {
+    const cleared = withUnit(
+      { unit: 'm/s', scale: 1, offset: 0, decimals: 1 },
+      ''
+    )
+    expect(cleared).toEqual({ unit: '', scale: 1, decimals: 1 })
+    expect(fillRestoredDisplay(cleared, d)).toEqual(cleared)
+    expect(withUnit({ unit: 'm', scale: 3.28, offset: 2 }, '')).toEqual({
+      unit: '',
+      scale: 3.28,
+      offset: 2
+    })
+  })
+  it('leaves an old placeholder block to the server on other edits', () => {
+    const old = { unit: '', scale: 1, offset: 0, decimals: 1 }
+    const edited = withDisplay(old, { decimals: 2 })
+    expect(edited).toEqual({ ...old, decimals: 2 })
+    expect(fillRestoredDisplay(edited, d)).toEqual(fillDisplay(edited, d))
+  })
+  it('keeps a unit cleared on a block without a scale through a reload', () => {
+    const cleared = withUnit({ unit: 'm/s' }, '')
+    expect(cleared).toEqual({ unit: '', scale: 1 })
+    const saved: unknown = JSON.parse(JSON.stringify(cleared))
+    expect(fillRestoredDisplay(saved as typeof cleared, d)).toEqual({
+      unit: '',
+      scale: 1,
+      decimals: 2
+    })
+    expect(withUnit(undefined, '')).toEqual({ unit: '', scale: 1 })
+  })
+  it('keeps a cleared unit when the offset is set back to 0', () => {
+    const back = withDisplay({ unit: '', scale: 1, offset: 2 }, { offset: 0 })
+    expect(back).toEqual({ unit: '', scale: 1 })
+    expect(fillRestoredDisplay(back, d)).toEqual({
+      unit: '',
+      scale: 1,
+      decimals: 2
+    })
+  })
+  it('keeps an empty unit with a scale through reload after reload', () => {
+    const once = fillRestoredDisplay({ unit: '', scale: 1 }, d)
+    expect(once).toEqual({ unit: '', scale: 1, decimals: 2 })
+    expect(fillRestoredDisplay(once, d)).toEqual(once)
+  })
+  it('fills a block without a scale like fillDisplay', () => {
+    expect(fillRestoredDisplay({ unit: 'm/s' }, d)).toEqual({
+      unit: 'm/s',
+      decimals: 2
+    })
+    expect(fillRestoredDisplay({ unit: 'kn' }, d)).toEqual(d)
+    expect(fillRestoredDisplay(undefined, d)).toEqual(d)
   })
 })
 

@@ -29,6 +29,13 @@ interface DiscoveredDevice {
 // stays so existing installs keep their saved layout and settings.
 const PLUGIN_ID = 'signalk-hmi-designer'
 const LAYOUT_FILE = 'layout.json'
+// The save order per designer page, kept beside the layout so a restart
+// does not let a save the plugin held back land.
+const ORDER_FILE = 'layout-order.json'
+// The pages whose order is kept, the ones that saved last; a page drops out
+// only after this many others saved since, long after any save of it could
+// still be on its way. Counted, not timed, so a clock step drops nothing.
+const ORDER_PAGES = 1000
 
 /**
  * signalk-espos-manager's device broker (its src/broker/), present while
@@ -130,8 +137,79 @@ function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
  *                            Signal K servers whose signalk-espos-hmi
  *                            displays the designer can push to.
  */
+/** The designer numbers its saves per page, so one it gave up on that
+ *  arrives after a later one was stored cannot replace it. */
+function saveOrder(req: Request): { page: string; seq: number } | undefined {
+  const m = /^([\w-]{1,64}):(\d{1,15})$/.exec(req.get('X-Save-Order') ?? '')
+  if (!m?.[1] || !m[2]) return undefined
+  return { page: m[1], seq: Number(m[2]) }
+}
+
 const plugin = (app: ServerAPI): Plugin => {
   const remote = new RemoteAccess(() => app.getDataDirPath())
+  let layoutWrites: Promise<void> = Promise.resolve()
+  // The highest save number per designer page (X-Save-Order) that was
+  // stored or fenced; a save numbered at or below it is refused. Kept on
+  // disk, in the order the pages last saved, for the last ORDER_PAGES
+  // pages: dropping one sooner would let a save it holds back land.
+  let savedOrder: Map<string, number> | undefined
+  const orderFile = (): string => path.join(app.getDataDirPath(), ORDER_FILE)
+  const loadOrder = async (): Promise<Map<string, number>> => {
+    if (savedOrder) return savedOrder
+    const loaded = new Map<string, number>()
+    let text: string | undefined
+    try {
+      text = await fs.readFile(orderFile(), 'utf8')
+    } catch (err) {
+      // a read that failed is no empty order: left unset, the next save
+      // tries again and stores nothing meanwhile
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+    if (text !== undefined) {
+      const raw = JSON.parse(text) as unknown
+      const bad = (): Error => new Error(`${ORDER_FILE} holds no save order`)
+      if (Array.isArray(raw)) {
+        for (const e of raw as unknown[]) {
+          if (
+            !Array.isArray(e) ||
+            typeof e[0] !== 'string' ||
+            typeof e[1] !== 'number'
+          )
+            throw bad()
+          loaded.set(e[0], e[1])
+        }
+      } else if (typeof raw === 'object' && raw !== null) {
+        // the first form, { page: { seq, at } }, from before the count
+        for (const [page, v] of Object.entries(raw)) {
+          const seq = (v as { seq?: unknown } | null)?.seq
+          if (typeof seq !== 'number') throw bad()
+          loaded.set(page, seq)
+        }
+      } else throw bad()
+    }
+    savedOrder = loaded
+    return loaded
+  }
+  const writeOrder = async (next: Map<string, number>): Promise<void> => {
+    const dir = app.getDataDirPath()
+    await fs.mkdir(dir, { recursive: true })
+    const tmp = `${orderFile()}.tmp`
+    await fs.writeFile(tmp, JSON.stringify([...next]))
+    await fs.rename(tmp, orderFile())
+    savedOrder = next
+  }
+  // Sets a page's number and writes the order out; the page moves to the
+  // end, as the one that saved last.
+  const setOrder = async (page: string, seq: number): Promise<void> => {
+    const next = new Map(await loadOrder())
+    next.delete(page)
+    next.set(page, seq)
+    for (const p of next.keys()) {
+      if (next.size <= ORDER_PAGES) break
+      next.delete(p)
+    }
+    await writeOrder(next)
+  }
   return {
     id: PLUGIN_ID,
     name: 'HMI Designer',
@@ -255,6 +333,9 @@ const plugin = (app: ServerAPI): Plugin => {
       // so the webapp can reload its last-pushed layout after a
       // browser refresh.
       readable.get('/layout', async (_req: Request, res: Response) => {
+        // after the saves already accepted, so a read never returns a copy
+        // one of them is about to replace
+        await layoutWrites
         try {
           const file = path.join(app.getDataDirPath(), LAYOUT_FILE)
           const data = await fs.readFile(file, 'utf-8')
@@ -274,20 +355,90 @@ const plugin = (app: ServerAPI): Plugin => {
 
       router.put('/layout', async (req: Request, res: Response) => {
         if (!req.body || typeof req.body !== 'object') {
-          res.status(400).json({ error: 'body must be JSON object' })
+          res
+            .status(400)
+            .json({ error: 'body must be JSON object', stored: false })
           return
         }
-        try {
+        const body = JSON.stringify(req.body)
+        const order = saveOrder(req)
+        // One write at a time, in the order the saves arrive: two at once
+        // would share the temporary file.
+        let superseded = false
+        const write = layoutWrites.then(async () => {
+          let before: Map<string, number> | undefined
+          if (order) {
+            before = await loadOrder()
+            const known = before.get(order.page)
+            if (known !== undefined && order.seq <= known) {
+              superseded = true
+              return
+            }
+            // written before the layout, so no save it refuses can land
+            // after a restart
+            await setOrder(order.page, order.seq)
+          }
           const dir = app.getDataDirPath()
-          await fs.mkdir(dir, { recursive: true })
           const file = path.join(dir, LAYOUT_FILE)
           const tmp = `${file}.tmp`
-          await fs.writeFile(tmp, JSON.stringify(req.body))
-          await fs.rename(tmp, file)
+          try {
+            await fs.mkdir(dir, { recursive: true })
+            await fs.writeFile(tmp, body)
+            await fs.rename(tmp, file)
+          } catch (err) {
+            // nothing was stored, so the order goes back as it was (a page
+            // it dropped included) and an earlier save of the page may
+            // still land; if even this fails, the order stays as written
+            if (before)
+              await writeOrder(before).catch((e: Error) => {
+                app.error(`could not write ${ORDER_FILE}: ${e.message}`)
+              })
+            throw err
+          }
+        })
+        layoutWrites = write.catch(() => undefined)
+        try {
+          await write
+          if (superseded) {
+            res.status(409).json({
+              error:
+                'refused to keep the order: a later save from this page, or a Load, came first',
+              stored: false
+            })
+            return
+          }
+          // tells the page the order was held, which an older plugin does not
+          res.json(order ? { ok: true, ordered: true } : { ok: true })
+        } catch (err) {
+          // nothing replaced the saved file: the rename is the last step
+          const e = err as Error
+          res.status(500).json({ error: e.message, stored: false })
+        }
+      })
+
+      // A page whose save got no answer asks for every save it sent so far
+      // to be refused from now on, so it can read the saved layout without
+      // one of them landing after the read. In turn with the writes, so a
+      // save already queued is stored or refused before this answers.
+      router.post('/layout/fence', async (req: Request, res: Response) => {
+        const order = saveOrder(req)
+        if (!order) {
+          res.status(400).json({ error: 'X-Save-Order must be <page>:<n>' })
+          return
+        }
+        const fence = layoutWrites.then(async () => {
+          const known = (await loadOrder()).get(order.page)
+          if (known === undefined || order.seq > known)
+            await setOrder(order.page, order.seq)
+        })
+        layoutWrites = fence.catch(() => undefined)
+        try {
+          await fence
           res.json({ ok: true })
         } catch (err) {
-          const e = err as Error
-          res.status(500).json({ error: e.message })
+          // the file system's message names server paths
+          app.error(`could not write ${ORDER_FILE}: ${(err as Error).message}`)
+          res.status(500).json({ error: 'could not keep the save order' })
         }
       })
 

@@ -297,23 +297,98 @@ export async function pushLayout(
  * Read the last-saved layout from the plugin's data dir. Returns null
  * if nothing has been saved yet (HTTP 404).
  */
-export async function loadSavedLayout(): Promise<Layout | null> {
-  const r = await fetch(`${PLUGIN_BASE}/layout`)
+export async function loadSavedLayout(
+  signal?: AbortSignal
+): Promise<Layout | null> {
+  const r = await fetch(
+    `${PLUGIN_BASE}/layout`,
+    signal ? { signal } : undefined
+  )
   if (r.status === 404) return null
   if (!r.ok) throw new Error(`load layout: HTTP ${r.status}`)
   return (await r.json()) as Layout
 }
 
 /** Persist a layout to the plugin's data dir (atomic write). */
-export async function saveLayout(layout: Layout): Promise<void> {
+/** The server answered a save and did not store it. */
+export class SaveRefused extends Error {}
+
+/** Numbers this page's saves, so the plugin can refuse one that arrives
+ *  after a later one was stored. */
+const savePage = Math.random().toString(36).slice(2, 12)
+let saveSeq = 0
+
+/** Resolves once stored, with whether the plugin held the save order:
+ *  one from before it does not, so a save of this page it gave up on may
+ *  still land after this one. */
+export async function saveLayout(
+  layout: Layout,
+  signal?: AbortSignal
+): Promise<{ ordered: boolean }> {
   const r = await fetch(`${PLUGIN_BASE}/layout`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(layout)
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Save-Order': `${savePage}:${saveSeq++}`
+    },
+    body: JSON.stringify(layout),
+    ...(signal ? { signal } : {})
   })
   if (!r.ok) {
-    const t = await r.text()
-    throw new Error(`save layout: HTTP ${r.status} ${t}`)
+    const t = await r.text().catch(() => '')
+    const msg = `save layout: HTTP ${r.status} ${t}`
+    // Signal K refuses a user before the plugin; the plugin says when it
+    // stored nothing. Any other answer (a proxy's timeout) leaves it open.
+    if (r.status === 401 || r.status === 403 || storedNothing(t))
+      throw new SaveRefused(msg)
+    throw new Error(msg)
+  }
+  const t = await r.text().catch(() => '')
+  return { ordered: saidOrdered(t) }
+}
+
+function saidOrdered(body: string): boolean {
+  try {
+    const v = JSON.parse(body) as unknown
+    return (
+      typeof v === 'object' &&
+      v !== null &&
+      'ordered' in v &&
+      v.ordered === true
+    )
+  } catch {
+    return false
+  }
+}
+
+/** The plugin answered but cannot settle saves: one without the fence
+ *  route, which has no save order to hold either, or a session that may
+ *  no longer write. */
+export class FenceUnavailable extends Error {}
+
+/** Asks the plugin to refuse every save this page sent so far, so a read
+ *  after it cannot be overtaken by one of them; resolves once it has. */
+export async function fenceSaves(signal?: AbortSignal): Promise<void> {
+  const r = await fetch(`${PLUGIN_BASE}/layout/fence`, {
+    method: 'POST',
+    headers: { 'X-Save-Order': `${savePage}:${saveSeq - 1}` },
+    ...(signal ? { signal } : {})
+  })
+  if (!r.ok) {
+    const msg = `settle saves: HTTP ${r.status}`
+    if ([401, 403, 404, 405].includes(r.status)) throw new FenceUnavailable(msg)
+    throw new Error(msg)
+  }
+}
+
+function storedNothing(body: string): boolean {
+  try {
+    const v = JSON.parse(body) as unknown
+    return (
+      typeof v === 'object' && v !== null && 'stored' in v && v.stored === false
+    )
+  } catch {
+    return false
   }
 }
 
@@ -502,6 +577,54 @@ export async function fetchPathMeta(skPath: string): Promise<PathMeta | null> {
   return (await r.json()) as PathMeta
 }
 
+/** Like fetchPathMeta, but only a 404 means "no metadata": any other
+ *  failure throws, so a caller that relies on the server's units can
+ *  say which readings it could not ask about. */
+export async function fetchPathMetaOrFail(
+  skPath: string,
+  signal?: AbortSignal
+): Promise<PathMeta | null> {
+  if (!skPath || skPath.startsWith('@')) return null
+  const slashed = skPath.replace(/\./g, '/')
+  const r = await fetch(
+    `/signalk/v1/api/vessels/self/${slashed}/meta`,
+    signal ? { signal } : undefined
+  )
+  if (r.status === 404) return null
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  return readPathMeta(await r.json())
+}
+
+/** The metadata as the designer reads it, or an error for a reply whose
+ *  fields are not what Signal K sends, so the caller falls back for that
+ *  path instead of failing on it later. */
+export function readPathMeta(raw: unknown): PathMeta {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v)
+  const strOrNone = (v: unknown): boolean =>
+    v === undefined || typeof v === 'string'
+  if (!isObj(raw)) throw new Error('metadata is no object')
+  if (!strOrNone(raw.description) || !strOrNone(raw.units))
+    throw new Error('metadata has a description or unit that is no text')
+  if (raw.zones !== undefined && !Array.isArray(raw.zones))
+    throw new Error('metadata zones are no list')
+  const du = raw.displayUnits
+  if (du !== undefined) {
+    if (!isObj(du)) throw new Error('metadata displayUnits is no object')
+    for (const k of [
+      'category',
+      'targetUnit',
+      'formula',
+      'inverseFormula',
+      'symbol',
+      'displayFormat'
+    ])
+      if (!strOrNone(du[k]))
+        throw new Error(`metadata displayUnits.${k} is no text`)
+  }
+  return raw as PathMeta
+}
+
 /** One row in the synthetic `notifications` virtual array (the
  *  same shape the firmware exposes from its notifications registry
  *  when a list widget binds to `bind: "notifications"`). */
@@ -590,12 +713,20 @@ export async function fetchNotifications(
  * Anything else stays identity and the user can fix it.
  */
 /** A display block with the path's defaults in every field still at its
- *  own default; a field the user set stays. */
+ *  own default; a field the user set stays. A unit of its own other than
+ *  the server's takes no scale or offset from the server, which convert
+ *  to the server's unit and would mislabel the reading. */
 export function fillDisplay(
   cur: DisplayConfig | undefined,
   d: DisplayDefaults
 ): DisplayConfig {
   const c = cur ?? {}
+  if (c.unit && c.unit !== d.unit)
+    return {
+      ...c,
+      decimals:
+        c.decimals !== undefined && c.decimals !== 1 ? c.decimals : d.decimals
+    }
   return {
     ...c,
     unit: c.unit && c.unit !== '' ? c.unit : d.unit,
@@ -606,13 +737,87 @@ export function fillDisplay(
   }
 }
 
+/** fillDisplay for a bind whose metadata arrives while the block may
+ *  be edited: a unit cleared by hand stays cleared, with its scale and
+ *  offset. Only an old widget's '' / 1 / 0 block, which withDisplay
+ *  never writes, is filled. */
+export function fillBoundDisplay(
+  cur: DisplayConfig | undefined,
+  d: DisplayDefaults
+): DisplayConfig {
+  if (
+    cur?.unit === '' &&
+    cur.scale !== undefined &&
+    !(cur.scale === 1 && cur.offset === 0)
+  )
+    return {
+      ...cur,
+      decimals:
+        cur.decimals !== undefined && cur.decimals !== 1
+          ? cur.decimals
+          : d.decimals
+    }
+  return fillDisplay(cur, d)
+}
+
+/** fillDisplay for a layout coming back from a save: a block with a unit
+ *  and a scale was written on purpose (an import, the inspector), so only
+ *  what it leaves out is filled. A unit with the server's scale would
+ *  mislabel the reading. */
+export function fillRestoredDisplay(
+  cur: DisplayConfig | undefined,
+  d: DisplayDefaults
+): DisplayConfig {
+  // A new widget starts without a unit, and one saved before that with
+  // '' / 1 / 0. Any other block with a unit and a scale was chosen, an
+  // empty unit included (a unitless import, which leaves out offset).
+  if (!cur || cur.unit === undefined || cur.scale === undefined)
+    return fillDisplay(cur, d)
+  if (cur.unit === '' && cur.scale === 1 && cur.offset === 0)
+    return fillDisplay(cur, d)
+  // an absent offset stays absent: it is 0 on the panel, and it marks
+  // a unitless import
+  return { ...cur, decimals: cur.decimals ?? d.decimals }
+}
+
+/** The display block after the inspector sets its unit. A unit cleared
+ *  by hand on a block with a zero offset leaves the offset out, as a
+ *  unitless import does, so a reload keeps it rather than taking the
+ *  '' / 1 / 0 block for a new widget's and filling in the server's. */
+export function withUnit(
+  cur: DisplayConfig | undefined,
+  unit: string
+): DisplayConfig {
+  return withDisplay(cur, { unit })
+}
+
+/** Any inspector edit of a display block, with the same rule: a block
+ *  whose unit, scale or offset is set by hand and has no unit keeps no
+ *  zero offset. Other edits (decimals, font size) leave an old '' / 1 / 0
+ *  block as it was, still filled in from the server on reload. */
+export function withDisplay(
+  cur: DisplayConfig | undefined,
+  patch: Partial<DisplayConfig>
+): DisplayConfig {
+  const next: DisplayConfig = { ...(cur ?? {}), ...patch }
+  const chosen = 'unit' in patch || 'scale' in patch || 'offset' in patch
+  if (chosen && next.unit === '') {
+    if (next.offset === 0) delete next.offset
+    // without a scale a reload takes the block for a new widget's and
+    // fills in the server's unit again
+    if (next.scale === undefined) next.scale = 1
+  }
+  return next
+}
+
 export function deriveDisplayDefaults(meta: PathMeta): DisplayDefaults | null {
   if (!meta.displayUnits) return null
   const du = meta.displayUnits
   const unit = du.symbol ?? du.targetUnit ?? meta.units ?? ''
   const decimals = decimalsFromFormat(du.displayFormat)
-  const { scale, offset } = parseFormula(du.formula ?? 'value')
-  return { unit, scale, offset, decimals }
+  const lin = parseFormula(du.formula ?? 'value')
+  if (!lin) return null
+  return { unit, scale: lin.scale, offset: lin.offset, decimals }
 }
 
 function decimalsFromFormat(fmt: string | undefined): number {
@@ -623,21 +828,87 @@ function decimalsFromFormat(fmt: string | undefined): number {
   return fmt.length - dot - 1
 }
 
-function parseFormula(formula: string): { scale: number; offset: number } {
-  const trimmed = formula.trim()
-  if (trimmed === 'value') return { scale: 1, offset: 0 }
-  const sub = /^value\s*-\s*([\d.eE+-]+)$/.exec(trimmed)
-  if (sub && sub[1] !== undefined) return { scale: 1, offset: -Number(sub[1]) }
-  const add = /^value\s*\+\s*([\d.eE+-]+)$/.exec(trimmed)
-  if (add && add[1] !== undefined) return { scale: 1, offset: Number(add[1]) }
-  const mul = /^value\s*\*\s*([\d.eE+-]+)$/.exec(trimmed)
-  if (mul && mul[1] !== undefined) return { scale: Number(mul[1]), offset: 0 }
-  const div = /^value\s*\/\s*([\d.eE+-]+)$/.exec(trimmed)
-  if (div && div[1] !== undefined) {
-    const n = Number(div[1])
-    return { scale: n === 0 ? 1 : 1 / n, offset: 0 }
+/** The scale and offset of a displayUnits formula, a Math.js expression
+ *  in `value`. A panel draws `value * scale + offset`, so only a linear
+ *  one fits, such as `(value - 273.15) * 1.8 + 32`; anything else is
+ *  null, and the reading stays in its SI unit. */
+export function parseFormula(
+  formula: string
+): { scale: number; offset: number } | null {
+  const r = affine(formula)
+  if (!r || r.a === 0) return null
+  // twelve digits drop the float noise of 1 - 273.15 + 273.15
+  const tidy = (x: number): number => Number(x.toPrecision(12)) + 0
+  return { scale: tidy(r.a), offset: tidy(r.b) }
+}
+
+// `a * value + b` for numbers, `value`, + - * / and parentheses: a
+// product of two terms in value, or a division by one, is no unit
+// conversion and fails, as does anything else, without running the
+// server's text as code.
+interface Affine {
+  a: number
+  b: number
+}
+function affine(src: string): Affine | null {
+  const toks = src.match(
+    /\s*(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|value\b|[-+*/()])/gy
+  )
+  if (!toks || toks.join('').trim() !== src.trim()) return null
+  const t = toks.map((x) => x.trim())
+  let i = 0
+  const expr = (): Affine | null => {
+    let x = term()
+    while (x !== null && (t[i] === '+' || t[i] === '-')) {
+      const sign = t[i++] === '+' ? 1 : -1
+      const y = term()
+      if (y === null) return null
+      x = { a: x.a + sign * y.a, b: x.b + sign * y.b }
+    }
+    return x
   }
-  return { scale: 1, offset: 0 }
+  const term = (): Affine | null => {
+    let x = unary()
+    while (x !== null && (t[i] === '*' || t[i] === '/')) {
+      const op = t[i++]
+      const y = unary()
+      if (y === null) return null
+      if (op === '*') {
+        if (x.a !== 0 && y.a !== 0) return null
+        x =
+          x.a === 0
+            ? { a: x.b * y.a, b: x.b * y.b }
+            : { a: x.a * y.b, b: x.b * y.b }
+      } else {
+        if (y.a !== 0 || y.b === 0) return null
+        x = { a: x.a / y.b, b: x.b / y.b }
+      }
+    }
+    return x
+  }
+  const unary = (): Affine | null => {
+    if (t[i] === '-' || t[i] === '+') {
+      const neg = t[i++] === '-'
+      const x = unary()
+      return x === null ? null : neg ? { a: -x.a, b: -x.b } : x
+    }
+    const tok = t[i++]
+    if (tok === undefined) return null
+    if (tok === 'value') return { a: 1, b: 0 }
+    if (tok === '(') {
+      const x = expr()
+      return t[i++] === ')' ? x : null
+    }
+    const n = Number(tok)
+    return Number.isFinite(n) ? { a: 0, b: n } : null
+  }
+  const r = expr()
+  return i === t.length &&
+    r !== null &&
+    Number.isFinite(r.a) &&
+    Number.isFinite(r.b)
+    ? r
+    : null
 }
 
 /** A cockpit panel the plugin found on the LAN via mDNS. */

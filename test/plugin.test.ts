@@ -238,7 +238,10 @@ describe('layout persistence', () => {
     mounted = await mount(dataDir)
     const res = await fetch(`${mounted.base}/layout`, { method: 'PUT' })
     expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: 'body must be JSON object' })
+    expect(await res.json()).toEqual({
+      error: 'body must be JSON object',
+      stored: false
+    })
   })
 
   it('round-trips the last saved layout', async () => {
@@ -258,6 +261,163 @@ describe('layout persistence', () => {
     expect(get.status).toBe(200)
     expect(get.headers.get('content-type')).toContain('application/json')
     expect(await get.json()).toEqual(second)
+  })
+
+  it('stores saves sent at once one after the other', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const layouts = Array.from({ length: 8 }, (_, i) => ({
+      schema: 1,
+      widgets: [{ kind: 'label', id: `w${i}`, text: 'x'.repeat(20_000) }]
+    }))
+    const puts = await Promise.all(
+      layouts.map((layout) =>
+        fetch(`${m.base}/layout`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(layout)
+        })
+      )
+    )
+    expect(puts.map((r) => r.status)).toEqual(layouts.map(() => 200))
+    const get = await fetch(`${m.base}/layout`)
+    const kept = (await get.json()) as { widgets: { id: string }[] }
+    expect(layouts.map((l) => l.widgets[0]?.id)).toContain(kept.widgets[0]?.id)
+    expect(await fs.readdir(dataDir)).toEqual(['layout.json'])
+  })
+
+  it('refuses a save from a page older than one it stored', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (id: string, order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [{ kind: 'label', id }] })
+      })
+    expect((await put('newer', 'pageA:2')).status).toBe(200)
+    const late = await put('older', 'pageA:1')
+    expect(late.status).toBe(409)
+    expect(await late.json()).toMatchObject({ stored: false })
+    // another page numbers its own saves
+    expect((await put('other', 'pageB:0')).status).toBe(200)
+    expect((await put('again', 'pageA:3')).status).toBe(200)
+    const get = await fetch(`${m.base}/layout`)
+    expect(await get.json()).toMatchObject({ widgets: [{ id: 'again' }] })
+  })
+
+  it('keeps the order of every page while it runs', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+    expect((await put('first:2')).status).toBe(200)
+    for (let i = 0; i < 100; i++) await put(`p${i}:0`)
+    expect((await put('first:1')).status).toBe(409)
+  })
+
+  it('keeps the order across a restart and a clock step', async () => {
+    const put = (base: string, order: string): ReturnType<typeof fetch> =>
+      fetch(`${base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+    const first = await mount(dataDir)
+    const stored = await put(first.base, 'pageA:5')
+    expect(await stored.json()).toEqual({ ok: true, ordered: true })
+    await first.close()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 30 * 24 * 3600 * 1000)
+      const second = await mount(dataDir)
+      mounted = second
+      expect((await put(second.base, 'pageB:0')).status).toBe(200)
+      expect((await put(second.base, 'pageA:4')).status).toBe(409)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lets an earlier save land when a later one stored nothing', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+    // a directory where the layout goes makes the rename fail
+    await fs.mkdir(path.join(dataDir, 'layout.json'))
+    expect((await put('pageA:5')).status).toBe(500)
+    await fs.rmdir(path.join(dataDir, 'layout.json'))
+    expect((await put('pageA:4')).status).toBe(200)
+  })
+
+  it('reads the save order in its first form', async () => {
+    await fs.writeFile(
+      path.join(dataDir, 'layout-order.json'),
+      JSON.stringify({ pageA: { seq: 5, at: 0 } })
+    )
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+    expect((await put('pageA:4')).status).toBe(409)
+    expect((await put('pageA:6')).status).toBe(200)
+  })
+
+  it('stores nothing while the save order cannot be read', async () => {
+    await fs.writeFile(path.join(dataDir, 'layout-order.json'), '{"pageA":')
+    const m = await mount(dataDir)
+    mounted = m
+    const res = await fetch(`${m.base}/layout`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Save-Order': 'pageA:9'
+      },
+      body: JSON.stringify({ schema: 1, widgets: [] })
+    })
+    expect(res.status).toBe(500)
+    expect(await res.json()).toMatchObject({ stored: false })
+    await expect(fs.stat(path.join(dataDir, 'layout.json'))).rejects.toThrow()
+  })
+
+  it('refuses the saves a fence holds back, and only those', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (id: string, order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [{ kind: 'label', id }] })
+      })
+    const fence = (order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout/fence`, {
+        method: 'POST',
+        headers: { 'X-Save-Order': order }
+      })
+    expect((await put('kept', 'pageA:0')).status).toBe(200)
+    expect((await fence('pageA:3')).status).toBe(200)
+    // a save sent before the fence that arrives late is refused
+    expect((await put('late', 'pageA:2')).status).toBe(409)
+    expect((await put('later', 'pageA:4')).status).toBe(200)
+    // a fence never lowers the order
+    expect((await fence('pageA:1')).status).toBe(200)
+    expect((await put('old', 'pageA:3')).status).toBe(409)
+    expect((await fence('nonsense')).status).toBe(400)
+    const get = await fetch(`${m.base}/layout`)
+    expect(await get.json()).toMatchObject({ widgets: [{ id: 'later' }] })
   })
 
   it('creates the data dir and leaves no temp file behind', async () => {
@@ -782,6 +942,10 @@ describe('route access', () => {
       'GET /layout',
       'GET /status'
     ])
-    expect(direct.sort()).toEqual(['POST /device-proxy', 'PUT /layout'])
+    expect(direct.sort()).toEqual([
+      'POST /device-proxy',
+      'POST /layout/fence',
+      'PUT /layout'
+    ])
   })
 })

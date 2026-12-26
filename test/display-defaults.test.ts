@@ -53,15 +53,30 @@ describe('deriveDisplayDefaults', () => {
     expect(d).toEqual({ unit: '%', scale: 0.01, offset: 0, decimals: 0 })
   })
 
-  it('unrecognised formula falls back to identity', () => {
+  it('an affine formula, Kelvin to Fahrenheit', () => {
     const d = deriveDisplayDefaults({
       displayUnits: {
-        formula: 'Math.log(value) * 10',
-        symbol: 'dB',
-        displayFormat: '0.00'
+        formula: '(value - 273.15) * 1.8 + 32',
+        symbol: '°F',
+        displayFormat: '0'
       }
     })
-    expect(d).toEqual({ unit: 'dB', scale: 1, offset: 0, decimals: 2 })
+    expect(d).toEqual({ unit: '°F', scale: 1.8, offset: -459.67, decimals: 0 })
+  })
+
+  it('no defaults for a formula a panel cannot draw', () => {
+    for (const formula of [
+      'Math.log(value) * 10',
+      'value * value',
+      'value + value * (value - 1) * (value - 2)',
+      'value - value',
+      'value / 0',
+      '1 / value',
+      'value +'
+    ])
+      expect(
+        deriveDisplayDefaults({ displayUnits: { formula, symbol: 'dB' } })
+      ).toBeNull()
   })
 
   it('falls back through symbol -> targetUnit -> units', () => {

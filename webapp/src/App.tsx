@@ -78,8 +78,10 @@ import {
 
 import {
   deriveDisplayDefaults,
+  type DisplayDefaults,
   deviceLabel,
-  fillDisplay,
+  fillBoundDisplay,
+  fillRestoredDisplay,
   checkServerAccess,
   fetchDevices,
   isServerAccessEntry,
@@ -87,6 +89,7 @@ import {
   fetchServerDisplays,
   connectPanel,
   fetchPathMeta,
+  fetchPathMetaOrFail,
   fetchBrightness,
   fetchHello,
   fetchScreenshot,
@@ -96,13 +99,21 @@ import {
   matchDevice,
   pushLayout,
   resolveBindPath,
+  FenceUnavailable,
+  fenceSaves,
   saveLayout,
+  SaveRefused,
   sortDevices,
   setBrightness,
   type DiscoveredDevice,
   type MetaZone,
+  type PathMeta,
   type PushResult
 } from './api'
+import { createServerWrites } from './serverWrites'
+import { createReplacements, type Claim } from './replacements'
+import { generateMetaPaths, generateScreens } from './generate'
+import { importKip, isKipConfig } from './kip'
 import type {
   Layout,
   Screen,
@@ -191,7 +202,7 @@ function defaultWidget(
       return {
         ...base,
         type: 'label',
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 }
+        display: { scale: 1, offset: 0, decimals: 1 }
       }
     case 'value':
       return {
@@ -200,7 +211,7 @@ function defaultWidget(
         bind: '',
         w: 180,
         h: 100,
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 },
+        display: { scale: 1, offset: 0, decimals: 1 },
         // Tapping a reading to see where it has been costs the panel little.
         history_s: 3600
       }
@@ -213,7 +224,7 @@ function defaultWidget(
         bind: '',
         min: 0,
         max: 100,
-        display: { unit: '', scale: 1, offset: 0, decimals: 0 }
+        display: { scale: 1, offset: 0, decimals: 0 }
       }
     case 'bar':
       return {
@@ -222,7 +233,7 @@ function defaultWidget(
         bind: '',
         min: 0,
         max: 100,
-        display: { unit: '', scale: 1, offset: 0, decimals: 0 }
+        display: { scale: 1, offset: 0, decimals: 0 }
       }
     case 'bargroup':
       return {
@@ -362,7 +373,7 @@ function defaultWidget(
         // decimals:1 (not 0) so a bound path's nonzero metadata precision
         // isn't blocked by applyBind's merge sentinel below, which treats
         // 1 as "still default" and 0 as "user set".
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 }
+        display: { scale: 1, offset: 0, decimals: 1 }
       }
     case 'tank':
       // The volume reads in litres from Signal K's m³.
@@ -387,7 +398,7 @@ function defaultWidget(
         h: 220,
         bind: '',
         window_s: 600,
-        display: { unit: '', scale: 1, offset: 0, decimals: 1 }
+        display: { scale: 1, offset: 0, decimals: 1 }
       }
   }
 }
@@ -581,6 +592,116 @@ function shortDeviceName(
 
 /* ---------- the app ---------- */
 
+/** Kinds whose schema needs a bind; an empty one is fine (not set yet). */
+const BIND_REQUIRED = new Set([
+  'value',
+  'toggle',
+  'arc',
+  'bar',
+  'button',
+  'slider',
+  'tank',
+  'battery',
+  'lamp',
+  'trend',
+  'select',
+  'alert'
+])
+
+/** Why the designer could not draw this widget from a file, read from
+ *  its raw fields: what it subscribes to is filtered and would hide a
+ *  bind that is no text. */
+function widgetProblem(raw: unknown): string | null {
+  if (typeof raw !== 'object' || raw === null) return 'no widget object'
+  const w = raw as Record<string, unknown>
+  if (typeof w.type !== 'string') return 'no type'
+  if (BIND_REQUIRED.has(w.type) && typeof w.bind !== 'string')
+    return 'its bind is no path'
+  for (const k of [
+    'bind',
+    'bind2',
+    'capacity_bind',
+    'voltage_bind',
+    'current_bind',
+    'time_bind'
+  ])
+    if (w[k] !== undefined && typeof w[k] !== 'string')
+      return `its ${k} is no path`
+  if (w.type === 'bargroup') {
+    if (!Array.isArray(w.bars)) return 'its bars are no list'
+    for (const b of w.bars as unknown[]) {
+      if (typeof b !== 'object' || b === null) return 'a bar is no object'
+      const bind = (b as Record<string, unknown>).bind
+      if (typeof bind !== 'string') return 'a bar bind is no path'
+    }
+  }
+  return null
+}
+
+/** How long a Load waits for the saved layout, and
+ *  Generate and a SKip import for the server's units (what has not come
+ *  by then counts as not read): a newer one holds the older back. */
+const SERVER_DEADLINE_MS = 15_000
+
+/** The SK server's saved layout as this canvas knows it: still being
+ *  read at start, unreadable, there but never shown, or none or shown
+ *  (or written from here). 'unsettled' is never stored: it is 'known'
+ *  while a save with no answer may still replace it (saveOver). */
+type SavedCopy = 'reading' | 'unread' | 'unseen' | 'unsettled' | 'known'
+// what Save asks before it writes over a saved layout not shown here
+const SAVE_OVER: Record<SavedCopy, string | null> = {
+  reading:
+    'The SK server has not yet sent its saved layout, so it was never shown here. Save over it?',
+  unread:
+    'The layout saved on the SK server could not be read here. Save over it?',
+  unseen:
+    'The layout saved on the SK server was never loaded here. Save over it?',
+  unsettled:
+    'A save that got no answer may still replace the layout on the SK server, so it may not be the one shown here. Save over it?',
+  known: null
+}
+
+/** Aborts after `ms`; AbortSignal.timeout is missing from older
+ *  tablet browsers. */
+function deadlineSignal(ms: number): AbortSignal {
+  const c = new AbortController()
+  setTimeout(
+    () => c.abort(new Error(`no answer from the server in ${ms / 1000} s`)),
+    ms
+  )
+  return c.signal
+}
+
+/** Names the readings whose server units could not be read, so they
+ *  can be checked or generated again once the server answers. */
+function unreadNote(unread: string[]): string {
+  return pathsNote('units not read from the server', unread, 'check them')
+}
+
+/** Names the readings whose server units are a conversion a panel
+ *  cannot draw, so a fallback is not taken for the server's choice. */
+function undrawnNote(undrawn: string[], instead: string): string {
+  return pathsNote(
+    'server units a panel cannot draw',
+    undrawn,
+    `${instead}, check them`
+  )
+}
+
+function pathsNote(what: string, paths: string[], tail: string): string {
+  if (paths.length === 0) return ''
+  // the message holds four; the console holds them all
+  if (paths.length > 4) console.warn(`${what}:\n${paths.join('\n')}`)
+  return (
+    `; ${what} for ${paths.length}: ` +
+    paths.slice(0, 4).join(', ') +
+    (paths.length > 4
+      ? ` and ${paths.length - 4} more (listed in the browser console)`
+      : '') +
+    `, ${tail}`
+  )
+}
+
 export function App(): React.JSX.Element {
   // Remember the last device the user actually talked to. The old
   // hardcoded default ("p4-cockpit.local") stopped resolving when the
@@ -683,19 +804,40 @@ export function App(): React.JSX.Element {
       widgets: []
     }
 
+  // Counts the user's changes to the pages (an edit, a page added, moved,
+  // renamed or removed, a Load, Import, Clear or Generate), so a generation
+  // that waited on the server can tell whether one came in between; a unit
+  // prefill from the server does not count.
+  const layoutOps = useRef(0)
+  const editScreens: typeof setScreens = (update) => {
+    layoutOps.current++
+    setScreens(update)
+  }
+
   // Replace the active screen with a new value. Helper because every
   // legacy site that did setScreen((prev) => ...) now needs to splice
   // into the screens array at activeIdx.
-  const setScreen = (update: Screen | ((prev: Screen) => Screen)): void => {
-    setScreens((prev) => {
-      const cur = prev[activeIdx] ?? prev[0]
-      if (!cur) return prev
-      const next = typeof update === 'function' ? update(cur) : update
-      const out = [...prev]
-      out[activeIdx] = next
-      return out
-    })
-  }
+  const onActiveScreen =
+    (set: typeof setScreens) =>
+    (update: Screen | ((prev: Screen) => Screen)): void => {
+      set((prev) => {
+        const cur = prev[activeIdx] ?? prev[0]
+        if (!cur) return prev
+        const next = typeof update === 'function' ? update(cur) : update
+        const out = [...prev]
+        out[activeIdx] = next
+        return out
+      })
+    }
+  const setScreen = onActiveScreen(editScreens)
+  // The server's units filled into a bind: not the user's change. On
+  // every screen, as the fill matches by widget id and bind: the screens
+  // may have been reordered or the active one changed while the fetch ran.
+  const prefillScreen = (
+    screenId: string | undefined,
+    fill: (prev: Screen) => Screen
+  ): void =>
+    setScreens((prev) => prev.map((s) => (s.id === screenId ? fill(s) : s)))
   const [pathZones, setPathZones] = useState<Map<string, MetaZone[]>>(
     () => new Map()
   )
@@ -754,6 +896,20 @@ export function App(): React.JSX.Element {
     })
   }, [])
 
+  // The Loads, Generates and file imports racing for the canvas, and
+  // the restore at start (replacements.ts).
+  // setFileMsg is a state setter, the same on every render
+  const replacements = useRef(createReplacements((msg) => setFileMsg(msg)))
+  const claimCanvas = (): Claim => replacements.current.claim()
+  // What this canvas knows of the layout saved on the SK server. Only
+  // when there is none or it was shown here (or written from here) may
+  // a Save go ahead without asking and a Push save over it; this holds
+  // whichever Load, import or edit took the canvas first.
+  const savedCopy = useRef<SavedCopy>('reading')
+  // A read of the saved layout that a save overlapped is out of date,
+  // whatever else happened (serverWrites.ts).
+  const serverWrites = useRef(createServerWrites())
+
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
   // bound path across every screen. Loaded layouts go through the
@@ -762,12 +918,48 @@ export function App(): React.JSX.Element {
   // consistent (no risk of pushing a pre-migration shape to a
   // post-migration firmware).
   useEffect(() => {
+    const claim = claimCanvas()
+    const edited = editedSince()
+    const overwritten = serverWrites.current.since()
+    // no deadline: nothing older waits for it, and a slow server's
+    // layout still comes up
     void loadSavedLayout()
       .then((saved) => {
-        if (saved) adoptLayoutRef.current?.(saved)
+        if (!saved) {
+          // none saved, unless a save meanwhile stored one after the read
+          if (!overwritten()) savedCopy.current = 'known'
+          claim.none('')
+          return
+        }
+        // a layout that cannot be read fails here, before it takes over
+        checkLayout(saved)
+        // a Load or a save meanwhile already settled it
+        if (savedCopy.current === 'reading') savedCopy.current = 'unseen'
+        // an edit made before the saved layout arrived stays; `note` is
+        // what a Load or import that stepped aside meanwhile said
+        claim.land((note) => {
+          // a save meanwhile may have replaced the copy read here; quiet
+          // once it went through, as its own message stays
+          if (overwritten())
+            return savedCopy.current === 'known'
+              ? ''
+              : 'the saved layout was not restored, as a save ran meanwhile'
+          if (edited()) {
+            if (savedCopy.current !== 'unseen') return ''
+            return 'the saved layout was not restored, as the canvas was edited first; Load brings it back'
+          }
+          adoptLayoutRef.current?.(saved)
+          savedCopy.current = 'known'
+          // quiet unless a Load or import that stepped aside said something
+          if (note) setFileMsg(`${note}restored the saved layout`)
+          return undefined
+        })
       })
       .catch(() => {
-        /* nothing to restore — leave the empty default */
+        // nothing to restore: leave the empty default, but the server may
+        // still hold a layout this canvas cannot show
+        if (savedCopy.current === 'reading') savedCopy.current = 'unread'
+        claim.none('')
       })
   }, [])
 
@@ -873,6 +1065,21 @@ export function App(): React.JSX.Element {
       staleSec
     ]
   )
+  // The layout of the last render, for work that outlives a render.
+  const layoutDocRef = useRef(layoutDoc)
+  layoutDocRef.current = layoutDoc
+  // A Load, an imported layout file and the restore at start replace the
+  // pages and every layout setting, so an edit to either since one
+  // started wins over it. A unit prefill from the server touches only
+  // the pages and is no edit.
+  const settingsKey = (d: Layout): string =>
+    JSON.stringify({ ...d, screens: [] })
+  const editedSince = (): (() => boolean) => {
+    const ops = layoutOps.current
+    const key = settingsKey(layoutDocRef.current)
+    return () =>
+      layoutOps.current !== ops || settingsKey(layoutDocRef.current) !== key
+  }
   const layoutVoice = useMemo(() => effectiveVoice(layoutDoc), [layoutDoc])
   const layoutHasMicWidget = useMemo(
     () =>
@@ -1071,7 +1278,7 @@ export function App(): React.JSX.Element {
   /* ---- screen management ---- */
 
   const addScreen = (): void => {
-    setScreens((prev) => {
+    editScreens((prev) => {
       const taken = new Set(prev.map((s) => s.id))
       let n = prev.length + 1
       let id = `screen${n}`
@@ -1093,7 +1300,7 @@ export function App(): React.JSX.Element {
   // By id: a confirmed delete runs after later renders may have
   // reordered the tabs, so the index is resolved from current state.
   const removeScreen = (id: string): void => {
-    setScreens((prev) => {
+    editScreens((prev) => {
       const idx = prev.findIndex((x) => x.id === id)
       if (idx < 0 || prev.length <= 1) return prev // keep at least one
       const next = prev.filter((_, i) => i !== idx)
@@ -1113,7 +1320,7 @@ export function App(): React.JSX.Element {
   // doesn't visibly switch tabs when the user only meant to reorder.
   const reorderScreens = (fromIdx: number, toIdx: number): void => {
     if (fromIdx === toIdx) return
-    setScreens((prev) => arrayMove(prev, fromIdx, toIdx))
+    editScreens((prev) => arrayMove(prev, fromIdx, toIdx))
     setActiveIdx((cur) => {
       if (cur === fromIdx) return toIdx
       // Active was between from and to; shift by one in the right
@@ -1144,7 +1351,7 @@ export function App(): React.JSX.Element {
   }
 
   const renameScreen = (idx: number, title: string): void => {
-    setScreens((prev) => {
+    editScreens((prev) => {
       const cur = prev[idx]
       if (!cur) return prev
       const out = [...prev]
@@ -1275,8 +1482,13 @@ export function App(): React.JSX.Element {
     // bridge (which subjects by the literal bind string) still gets it
     // under the right key.
     const { skPath } = resolveBindPath(path, paths)
+    // by id: the screens may move or the active one change meanwhile, and
+    // widget ids repeat across screens
+    const screenId = screens[activeIdx]?.id
+    // A layout adopted meanwhile (a Load, an import) owns its units.
+    const adoption = adoptions.current
     void fetchPathMeta(skPath).then((meta) => {
-      if (!meta) return
+      if (!meta || adoptions.current !== adoption) return
       if (meta.zones && meta.zones.length > 0) {
         setPathZones((prev) => {
           const next = new Map(prev)
@@ -1293,7 +1505,7 @@ export function App(): React.JSX.Element {
       }
       const d = deriveDisplayDefaults(meta)
       if (!d) return
-      setScreen((prev) => ({
+      prefillScreen(screenId, (prev) => ({
         ...prev,
         widgets: prev.widgets.map((w) => {
           // The bind may have been changed again before this fetch resolved.
@@ -1310,21 +1522,11 @@ export function App(): React.JSX.Element {
           ) {
             return w
           }
-          const cur = w.display ?? {}
-          const merged = {
-            unit: cur.unit && cur.unit !== '' ? cur.unit : d.unit,
-            scale:
-              cur.scale !== undefined && cur.scale !== 1 ? cur.scale : d.scale,
-            offset:
-              cur.offset !== undefined && cur.offset !== 0
-                ? cur.offset
-                : d.offset,
-            decimals:
-              cur.decimals !== undefined && cur.decimals !== 1
-                ? cur.decimals
-                : d.decimals
-          }
-          return { ...w, display: merged } as Widget
+          // a unit cleared while the fetch ran stays cleared
+          return {
+            ...w,
+            display: fillBoundDisplay(w.display, d)
+          } as Widget
         })
       }))
     })
@@ -1346,8 +1548,11 @@ export function App(): React.JSX.Element {
     }))
     if (!bind) return
     const { skPath } = resolveBindPath(bind, paths)
+    const screenId = screens[activeIdx]?.id
+    // A layout adopted meanwhile (a Load, an import) owns its units.
+    const adoption = adoptions.current
     void fetchPathMeta(skPath).then((meta) => {
-      if (!meta) return
+      if (!meta || adoptions.current !== adoption) return
       if (meta.zones && meta.zones.length > 0) {
         setPathZones((prev) => {
           const next = new Map(prev)
@@ -1365,32 +1570,14 @@ export function App(): React.JSX.Element {
       // Only fills empty/default fields, never a user-set value.
       const d = deriveDisplayDefaults(meta)
       if (!d) return
-      setScreen((prev) => ({
+      prefillScreen(screenId, (prev) => ({
         ...prev,
         widgets: prev.widgets.map((wid) => {
           if (wid.id !== id || wid.type !== 'bargroup') return wid
           const bars2 = wid.bars.map((b, j) => {
             // The bind may have been retyped before the fetch resolved.
             if (j !== i || b.bind !== bind) return b
-            const cur = b.display ?? {}
-            return {
-              ...b,
-              display: {
-                unit: cur.unit && cur.unit !== '' ? cur.unit : d.unit,
-                scale:
-                  cur.scale !== undefined && cur.scale !== 1
-                    ? cur.scale
-                    : d.scale,
-                offset:
-                  cur.offset !== undefined && cur.offset !== 0
-                    ? cur.offset
-                    : d.offset,
-                decimals:
-                  cur.decimals !== undefined && cur.decimals !== 1
-                    ? cur.decimals
-                    : d.decimals
-              }
-            }
+            return { ...b, display: fillBoundDisplay(b.display, d) }
           })
           return { ...wid, bars: bars2 }
         })
@@ -1409,8 +1596,10 @@ export function App(): React.JSX.Element {
     updateWidget(id, { [field]: bind || undefined } as Partial<Widget>)
     if (!bind) return
     const { skPath } = resolveBindPath(bind, paths)
+    // A layout adopted meanwhile (a Load, an import) owns its units.
+    const adoption = adoptions.current
     void fetchPathMeta(skPath).then((meta) => {
-      if (!meta) return
+      if (!meta || adoptions.current !== adoption) return
       const zones = meta.zones
       if (zones && zones.length > 0)
         setPathZones((prev) => new Map(prev).set(bind, zones))
@@ -1427,7 +1616,7 @@ export function App(): React.JSX.Element {
           ...scr,
           widgets: scr.widgets.map((w) =>
             w.id === id && w.type === 'trend' && w.bind2 === bind
-              ? { ...w, display2: fillDisplay(w.display2, d) }
+              ? { ...w, display2: fillBoundDisplay(w.display2, d) }
               : w
           )
         }))
@@ -1591,6 +1780,8 @@ export function App(): React.JSX.Element {
   /* ---- file ops: save / load / export / import / clear ---- */
 
   const [fileMsg, setFileMsg] = useState<string | null>(null)
+  // a save of the layout that failed or got no answer, until one is stored
+  const [saveWarn, setSaveWarn] = useState<string | null>(null)
 
   /** One-shot migration for layouts saved under v0.1 schema:
    *
@@ -1605,6 +1796,19 @@ export function App(): React.JSX.Element {
    *
    *  Non-button, non-list widgets pass through.
    */
+  /** The layout migrated, or an error for one whose widgets the
+   *  designer cannot read, thrown before it touches the canvas. */
+  const checkLayout = (raw: Layout): Layout => {
+    const l = migrateLayout(raw)
+    for (const s of l.screens) {
+      for (const w of s.widgets) {
+        const why = widgetProblem(w)
+        if (why) throw new Error(`widget ${String(w.id)}: ${why}`)
+      }
+    }
+    return l
+  }
+
   const migrateLayout = (l: Layout): Layout => {
     return {
       ...l,
@@ -1638,15 +1842,21 @@ export function App(): React.JSX.Element {
     }
   }
 
+  // Counts adoptions, so a unit fill fetched for one layout does not land
+  // in the next; a plain edit leaves it alone.
+  const adoptions = useRef(0)
+
   // Zones, descriptions and the displayUnits prefill for every bind in
   // a layout, keyed by the bind string. Extended binds take the meta of
   // the leaf they reach into, resolved against `knownPaths`.
   const hydrateLayoutMeta = (
     l: Layout,
     knownPaths: readonly string[],
-    onlyExtended = false
+    onlyExtended = false,
+    fillUnits = true
   ): void => {
     const known = new Set(knownPaths)
+    const adoption = adoptions.current
     for (const scr of l.screens) {
       for (const w of scr.widgets) {
         for (const p of bindsOf(w)) {
@@ -1678,6 +1888,7 @@ export function App(): React.JSX.Element {
             // before the user set unitsPreferences in SK) have raw
             // values and no `display` block. Patch those in here
             // without overwriting user-edited fields.
+            if (!fillUnits || adoptions.current !== adoption) return
             const d = deriveDisplayDefaults(meta)
             if (!d) return
             setScreens((prev) =>
@@ -1687,31 +1898,14 @@ export function App(): React.JSX.Element {
                   if (w0.id !== widId) return w0
                   const wid =
                     w0.type === 'trend' && w0.bind2 === p
-                      ? { ...w0, display2: fillDisplay(w0.display2, d) }
+                      ? { ...w0, display2: fillRestoredDisplay(w0.display2, d) }
                       : w0
                   if (wid.type === 'bargroup') {
-                    const bars2 = wid.bars.map((b) => {
-                      if (b.bind !== p) return b
-                      const cur = b.display ?? {}
-                      return {
-                        ...b,
-                        display: {
-                          unit: cur.unit && cur.unit !== '' ? cur.unit : d.unit,
-                          scale:
-                            cur.scale !== undefined && cur.scale !== 1
-                              ? cur.scale
-                              : d.scale,
-                          offset:
-                            cur.offset !== undefined && cur.offset !== 0
-                              ? cur.offset
-                              : d.offset,
-                          decimals:
-                            cur.decimals !== undefined && cur.decimals !== 1
-                              ? cur.decimals
-                              : d.decimals
-                        }
-                      }
-                    })
+                    const bars2 = wid.bars.map((b) =>
+                      b.bind !== p
+                        ? b
+                        : { ...b, display: fillRestoredDisplay(b.display, d) }
+                    )
                     return { ...wid, bars: bars2 }
                   }
                   if (
@@ -1730,24 +1924,9 @@ export function App(): React.JSX.Element {
                   // a bind set without it matching `p` if user
                   // changed it before the fetch resolved.
                   if ((wid as { bind?: string }).bind !== p) return wid
-                  const cur = wid.display ?? {}
                   return {
                     ...wid,
-                    display: {
-                      unit: cur.unit && cur.unit !== '' ? cur.unit : d.unit,
-                      scale:
-                        cur.scale !== undefined && cur.scale !== 1
-                          ? cur.scale
-                          : d.scale,
-                      offset:
-                        cur.offset !== undefined && cur.offset !== 0
-                          ? cur.offset
-                          : d.offset,
-                      decimals:
-                        cur.decimals !== undefined && cur.decimals !== 1
-                          ? cur.decimals
-                          : d.decimals
-                    }
+                    display: fillRestoredDisplay(wid.display, d)
                   } as Widget
                 })
               }))
@@ -1761,8 +1940,17 @@ export function App(): React.JSX.Element {
   // Replaces the entire designer state (screens + statusOverlay) with
   // a loaded Layout. Also re-fetches zones for every bound path so
   // colors appear immediately.
-  const adoptLayout = (raw: Layout): void => {
-    const l = migrateLayout(raw)
+  // `keepUnits`: the layout's display blocks were written on purpose (an
+  // import, a generated layout), so the server's units must not fill in
+  // the fields that look like defaults.
+  const adoptLayout = (raw: Layout, keepUnits = false): void => {
+    // checked before anything changes, so a broken file leaves the
+    // canvas as it was
+    const l = checkLayout(raw)
+    // only a layout that replaces this one counts, and turns pending
+    // lookups away
+    layoutOps.current++
+    adoptions.current++
     setScreens(
       l.screens.length > 0
         ? l.screens
@@ -1789,7 +1977,7 @@ export function App(): React.JSX.Element {
     setStaleSec(
       typeof l.stale_s === 'number' && l.stale_s > 0 ? l.stale_s : undefined
     )
-    hydrateLayoutMeta(l, paths)
+    hydrateLayoutMeta(l, paths, false, !keepUnits)
   }
   // Expose adoptLayout to the boot-restore effect via the ref. The
   // effect can't call adoptLayout directly because it's declared
@@ -1808,13 +1996,67 @@ export function App(): React.JSX.Element {
     hydrateLayoutMeta(layoutDoc, paths, true)
   }, [paths])
 
+  /** The saved copy as Save and Push go by: one written or shown here
+   *  that a save with no answer may still replace is not known. */
+  const saveOver = (): SavedCopy =>
+    savedCopy.current === 'known' && serverWrites.current.unanswered()
+      ? 'unsettled'
+      : savedCopy.current
+
   const onSave = async (): Promise<void> => {
     setFileMsg(null)
+    const ask = SAVE_OVER[saveOver()]
+    if (ask) {
+      setPendingConfirm({
+        message: ask,
+        action: 'save',
+        run: () => void saveToServer()
+      })
+      return
+    }
+    await saveToServer()
+  }
+
+  /** A save whose outcome the reads of the saved layout go by; one
+   *  with no answer may still be stored (serverWrites.ts). */
+  const saveTracked = async (layout: Layout): Promise<void> => {
+    const done = serverWrites.current.start()
     try {
-      await saveLayout(layoutDoc)
+      const { ordered } = await saveLayout(
+        layout,
+        deadlineSignal(SERVER_DEADLINE_MS)
+      )
+      done(ordered ? 'saved' : 'unordered')
+      // one that overlapped a save given up on settles nothing
+      if (!serverWrites.current.unanswered()) setSaveWarn(null)
+    } catch (e) {
+      done(e instanceof SaveRefused ? 'refused' : 'unknown')
+      throw e
+    }
+  }
+
+  const warnSave = (what: string, e: unknown): void => {
+    const why = e instanceof Error ? e.message : String(e)
+    // a refused save leaves an earlier one with no answer as it was
+    const earlier = serverWrites.current.unanswered()
+      ? '; an earlier save got no answer and the server may still store it, until a Load settles that; Save again to store this one'
+      : ''
+    setSaveWarn(
+      e instanceof SaveRefused
+        ? `${what} failed: ${why}${earlier}`
+        : `${what} not confirmed: ${why}; the server may still store it, until a Load settles that; Save again to store it`
+    )
+  }
+
+  const saveToServer = async (): Promise<void> => {
+    try {
+      // the canvas as it is now: a confirmation may have waited
+      // bounded, as a Load is dropped while a save runs
+      await saveTracked(layoutDocRef.current)
+      savedCopy.current = 'known'
       setFileMsg('saved to SK server')
     } catch (e) {
-      setFileMsg(`save failed: ${e instanceof Error ? e.message : String(e)}`)
+      warnSave('save', e)
     }
   }
 
@@ -1827,17 +2069,81 @@ export function App(): React.JSX.Element {
     })
   }
 
-  const loadFromServer = async (): Promise<void> => {
+  const dropNote =
+    'load: dropped, a save ran meanwhile; Load again for the saved layout'
+
+  /** Has the plugin refuse the saves of this page that got no answer, so
+   *  none lands after a read. 'unfenced' when the plugin answered that it
+   *  cannot (an older plugin, a session that lost write access): the read
+   *  goes ahead, as it did before the fence, and says what may still land.
+   *  'failed' when the plugin could not be asked or could not record the
+   *  fence: the read still goes ahead, as the saved copy may be the one
+   *  thing worth seeing, and says the same. */
+  const settleSaves = async (
+    signal: AbortSignal
+  ): Promise<'settled' | 'unfenced' | 'failed'> => {
+    if (!serverWrites.current.unanswered()) return 'settled'
+    const done = serverWrites.current.start()
     try {
-      const saved = await loadSavedLayout()
-      if (!saved) {
-        setFileMsg('no saved layout on server')
+      await fenceSaves(signal)
+      // every save sent before it is now stored or refused for good; the
+      // warning stays, as the canvas may still not be what was stored
+      done('saved')
+      return 'settled'
+    } catch (e) {
+      done('refused')
+      return e instanceof FenceUnavailable ? 'unfenced' : 'failed'
+    }
+  }
+
+  const loadFromServer = async (): Promise<void> => {
+    const claim = claimCanvas()
+    const edited = editedSince()
+    const nothing = (msg: string): void => {
+      if (claim.newest()) setFileMsg(msg)
+      claim.none(msg)
+    }
+    const deadline = deadlineSignal(SERVER_DEADLINE_MS)
+    const settled = await settleSaves(deadline)
+    const unsettled = settled !== 'settled'
+    const overwritten = unsettled
+      ? serverWrites.current.sinceSent()
+      : serverWrites.current.since()
+    const caveat =
+      settled === 'unfenced'
+        ? '; a save that got no answer could not be settled and may still replace it on the server'
+        : settled === 'failed'
+          ? '; the server could not settle a save that got no answer, which may still replace it there'
+          : ''
+    // the read gets its own: a slow fence may have used up the first
+    const readDeadline = deadlineSignal(SERVER_DEADLINE_MS)
+    try {
+      const saved = await loadSavedLayout(readDeadline)
+      if (overwritten()) {
+        nothing(dropNote)
         return
       }
-      adoptLayoutRef.current?.(saved)
-      setFileMsg('loaded from SK server')
+      if (!saved) {
+        // a save that could not be settled may still create the file:
+        // saveOver() keeps asking while it has no answer
+        savedCopy.current = 'known'
+        nothing(`no saved layout on server${caveat}`)
+        return
+      }
+      checkLayout(saved)
+      claim.land((note) => {
+        // an edit made while the server answered wins, as it does over
+        // an import or a generation
+        if (edited()) return 'load: dropped, the layout changed meanwhile'
+        if (overwritten()) return dropNote
+        adoptLayoutRef.current?.(saved)
+        // as above, saveOver() asks while a save may still replace it
+        savedCopy.current = 'known'
+        setFileMsg(`${note}loaded from SK server${caveat}`)
+        return undefined
+      })
     } catch (e) {
-      setFileMsg(`load failed: ${e instanceof Error ? e.message : String(e)}`)
+      nothing(`load failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
@@ -1859,16 +2165,143 @@ export function App(): React.JSX.Element {
 
   const onImportFile = async (file: File): Promise<void> => {
     setFileMsg(null)
+    // Taken before the file is read: an edit, a Clear or a new display
+    // meanwhile wins over this one, and so does a newer Load, Generate
+    // or import. A file that turns out unusable steps aside for the
+    // request before it.
+    const startOps = layoutOps.current
+    const startTarget = targetRef.current
+    const edited = editedSince()
+    const claim = claimCanvas()
+    const changed = (): string | null =>
+      layoutOps.current !== startOps
+        ? 'the layout changed meanwhile'
+        : targetRef.current !== startTarget
+          ? 'the display changed meanwhile'
+          : null
     try {
       const text = await file.text()
-      const parsed = JSON.parse(text) as Layout
+      const json: unknown = JSON.parse(text)
+      if (isKipConfig(json)) {
+        const opts = {
+          pageW: displayW,
+          pageH: fixedStripPageH,
+          kinds: new Set(availableKinds)
+        }
+        let r = importKip(json, opts)
+        // readings whose server units could not be asked for
+        const unread: string[] = []
+        // readings whose server units are no conversion a panel draws
+        const undrawn: string[] = []
+        if (r.source === 'SKip') {
+          // SKip shows a reading in the server's unit once it knows it,
+          // so the import asks the server too.
+          // A wind dial binds nothing but takes its speed unit too.
+          const wanted = [
+            ...new Set(
+              r.screens.flatMap((sc) =>
+                sc.widgets.flatMap((w) => [
+                  ...bindsOf(w),
+                  ...fixedSourcesOf(w).map((f) => f.bind)
+                ])
+              )
+            )
+          ]
+          const units = new Map<string, DisplayDefaults>()
+          // a server that stops answering holds a Load behind this no longer
+          const deadline = deadlineSignal(SERVER_DEADLINE_MS)
+          for (let i = 0; i < wanted.length; i += 8) {
+            const batch = wanted.slice(i, i + 8)
+            const got = await Promise.all(
+              batch.map((p) =>
+                fetchPathMetaOrFail(p, deadline).catch(() => {
+                  unread.push(p)
+                  return null
+                })
+              )
+            )
+            got.forEach((m, j) => {
+              const p = batch[j]
+              const d = m ? deriveDisplayDefaults(m) : null
+              if (d && p !== undefined) units.set(p, d)
+              else if (m?.displayUnits && p !== undefined) undrawn.push(p)
+            })
+          }
+          r = importKip(json, { ...opts, units: (p) => units.get(p) })
+        }
+        if (r.screens.length === 0) {
+          const none = r.skipped.map((k) => `${k.widget} (${k.reason})`)
+          if (none.length > 4)
+            console.warn(
+              `import of ${file.name}\nleft out:\n${r.skipped.map((k) => `${k.dashboard}: ${k.widget} (${k.reason})`).join('\n')}`
+            )
+          throw new Error(
+            `no widget of this ${r.source} file has a match here` +
+              (none.length > 0
+                ? ` (${none.slice(0, 4).join(', ')}${none.length > 4 ? `, and ${none.length - 4} more, listed in the browser console` : ''})`
+                : '')
+          )
+        }
+        const kip = r
+        const adoptKip = (note: string): void => {
+          const r = kip
+          adoptLayout({ ...layoutDocRef.current, screens: r.screens }, true)
+          const count = r.screens.reduce((n, sc) => n + sc.widgets.length, 0)
+          const line = (k: (typeof r.skipped)[number]): string =>
+            `${k.dashboard}: ${k.widget} (${k.reason})`
+          // the message holds four of each; the console holds them all
+          if (r.skipped.length > 4 || r.partial.length > 4)
+            console.warn(
+              `import of ${file.name}\nleft out:\n${r.skipped.map(line).join('\n')}\nin part:\n${r.partial.map(line).join('\n')}`
+            )
+          const few = (list: typeof r.skipped): string =>
+            list
+              .slice(0, 4)
+              .map((k) => `${k.widget} (${k.reason})`)
+              .join(', ') +
+            (list.length > 4
+              ? `, and ${list.length - 4} more (listed in the browser console)`
+              : '')
+          setFileMsg(
+            `${note}imported ${r.screens.length} ${r.source} dashboards with ${count} widgets from ${file.name}` +
+              (r.skipped.length > 0
+                ? `; left out ${r.skipped.length}: ${few(r.skipped)}`
+                : '') +
+              (r.partial.length > 0
+                ? `; in part ${r.partial.length}: ${few(r.partial)}`
+                : '') +
+              unreadNote(unread) +
+              undrawnNote(undrawn, 'shown as the file sets them')
+          )
+        }
+        claim.land((note) => {
+          const why = changed()
+          if (why) return `import: dropped, ${why}`
+          adoptKip(note)
+          return undefined
+        })
+        return
+      }
+      const parsed = json as Layout
       if (parsed.schema !== 1 || !Array.isArray(parsed.screens)) {
         throw new Error('not a valid layout (schema 1 with screens[])')
       }
-      adoptLayout(parsed)
-      setFileMsg(`imported ${file.name}`)
+      // a layout that cannot be read fails here, before it takes over
+      checkLayout(parsed)
+      claim.land((note) => {
+        // a layout file replaces the settings too
+        const why =
+          changed() ?? (edited() ? 'the settings changed meanwhile' : null)
+        if (why) return `import: dropped, ${why}`
+        adoptLayout(parsed)
+        setFileMsg(`${note}imported ${file.name}`)
+        return undefined
+      })
     } catch (e) {
-      setFileMsg(`import failed: ${e instanceof Error ? e.message : String(e)}`)
+      const msg = `import failed: ${e instanceof Error ? e.message : String(e)}`
+      // a newer request owns the message
+      if (claim.newest()) setFileMsg(msg)
+      claim.none(msg)
     }
   }
 
@@ -1877,6 +2310,7 @@ export function App(): React.JSX.Element {
       message: 'Clear the canvas? All screens and widgets will be removed.',
       action: 'clear',
       run: () => {
+        layoutOps.current++
         setScreens([{ id: 'main', title: 'Main', widgets: [] }])
         setActiveIdx(0)
         setSelectedId(null)
@@ -1886,6 +2320,10 @@ export function App(): React.JSX.Element {
   }
 
   const onPush = async (): Promise<void> => {
+    // the push sends the layout as it is now; a Load or an edit before
+    // the panel answered leaves the server's copy alone, as it would get
+    // what the panel got, not the canvas
+    const edited = editedSince()
     setPushErr(null)
     setPushResult(null)
     // Refuse to push to a device whose firmware predates the fixes
@@ -2051,14 +2489,26 @@ export function App(): React.JSX.Element {
       setPushResult(r)
       setPushLeftOut(leftOut)
       // Persist on successful device push (not on validation failure).
-      // Save errors are non-fatal — surface but don't overwrite the
-      // push success message.
-      if (r.ok) {
+      // A save error does not undo the push; it shows beside the push
+      // result as its own notice.
+      if (r.ok && edited()) {
+        setFileMsg(
+          'pushed; not saved on the SK server, as the layout changed during the push'
+        )
+      } else if (r.ok && saveOver() !== 'known') {
+        // the server's own copy was never shown here, or may still be
+        // replaced; Save asks first
+        setFileMsg(
+          saveOver() === 'unsettled'
+            ? 'pushed; not saved on the SK server, where a save that got no answer may still land; Save to store it'
+            : 'pushed; not saved on the SK server, whose saved layout was never shown here'
+        )
+      } else if (r.ok) {
         try {
-          await saveLayout(layoutDoc)
+          await saveTracked(layoutDoc)
+          savedCopy.current = 'known'
         } catch (e) {
-          // eslint-disable-next-line no-console
-          console.warn('layout saved on device but failed to persist on SK:', e)
+          warnSave('pushed; saving on the SK server', e)
         }
       }
     } catch (e) {
@@ -2142,6 +2592,109 @@ export function App(): React.JSX.Element {
         k === 'alert'
     )
   }, [hello])
+  // The page and kinds a generation or import was made for: one that
+  // finishes after the display changed would not fit it.
+  const targetKey = `${displayW}x${fixedStripPageH}:${availableKinds.join(',')}`
+  const targetRef = useRef(targetKey)
+  targetRef.current = targetKey
+  // What a generation reads, as of the last render: a confirmation runs
+  // the callback of the render that opened it.
+  const genInputs = {
+    key: targetKey,
+    pageW: displayW,
+    pageH: fixedStripPageH,
+    kinds: availableKinds,
+    paths: pathInfo
+  }
+  const genInputsRef = useRef(genInputs)
+  genInputsRef.current = genInputs
+
+  // A first layout from what the server has; it replaces the pages, so
+  // it asks first, like Load and Clear.
+  const onGenerate = (): void => {
+    setFileMsg(null)
+    if (pathInfo.length === 0) {
+      setFileMsg('generate: no paths from the Signal K server yet')
+      return
+    }
+    setPendingConfirm({
+      message:
+        'Make new pages from the paths on the Signal K server? The current pages will be replaced.',
+      action: 'generate',
+      run: () => void generateFromServer()
+    })
+  }
+
+  const generateFromServer = async (): Promise<void> => {
+    const startOps = layoutOps.current
+    const gen = genInputsRef.current
+    const startTarget = gen.key
+    const claim = claimCanvas()
+    try {
+      setFileMsg('generate: reading units from the server…')
+      const wanted = generateMetaPaths(gen.paths)
+      const meta = new Map<string, PathMeta>()
+      const unread: string[] = []
+      const undrawn: string[] = []
+      // A server that stops answering holds a Load behind this no longer.
+      const deadline = deadlineSignal(SERVER_DEADLINE_MS)
+      // A few at a time: a boat can list a hundred readings.
+      for (let i = 0; i < wanted.length; i += 8) {
+        const batch = wanted.slice(i, i + 8)
+        const got = await Promise.all(
+          batch.map((p) =>
+            fetchPathMetaOrFail(p, deadline).catch(() => {
+              unread.push(p)
+              return null
+            })
+          )
+        )
+        got.forEach((m, j) => {
+          const p = batch[j]
+          if (m && p !== undefined) {
+            meta.set(p, m)
+            if (m.displayUnits && !deriveDisplayDefaults(m)) undrawn.push(p)
+          }
+        })
+      }
+      const { screens: made, skipped } = generateScreens(gen.paths, {
+        pageW: gen.pageW,
+        pageH: gen.pageH,
+        kinds: new Set(gen.kinds),
+        meta: (p) => meta.get(p)
+      })
+      if (made.length === 0) {
+        const msg = 'generate: none of the paths is one the generator knows'
+        if (claim.newest()) setFileMsg(msg)
+        claim.none(msg)
+        return
+      }
+      const land = (note: string): string | undefined => {
+        // Any change to the pages while the units were read wins over this.
+        const now = layoutDocRef.current
+        if (layoutOps.current !== startOps)
+          return 'generate: dropped, the layout changed meanwhile'
+        if (targetRef.current !== startTarget)
+          return 'generate: dropped, the display changed meanwhile'
+        // The settings as they are now: they may have changed meanwhile.
+        adoptLayout({ ...now, screens: made }, true)
+        const count = made.reduce((n, s) => n + s.widgets.length, 0)
+        setFileMsg(
+          `${note}generated ${made.length} pages with ${count} widgets` +
+            pathsNote('no room', skipped, 'left out') +
+            unreadNote(unread) +
+            undrawnNote(undrawn, 'shown in boat units instead')
+        )
+        return undefined
+      }
+      claim.land(land)
+    } catch (e) {
+      // a reply it cannot read must not hold a Load behind it
+      const msg = `generate failed: ${e instanceof Error ? e.message : String(e)}`
+      if (claim.newest()) setFileMsg(msg)
+      claim.none(msg)
+    }
+  }
 
   /* ---- editor chrome: widget list, sheet, menus, canvas fit ---- */
 
@@ -2395,6 +2948,13 @@ export function App(): React.JSX.Element {
       text: shotErr,
       clear: () => setShotErr(null)
     })
+  if (saveWarn)
+    notices.push({
+      key: 'save',
+      ok: false,
+      text: saveWarn,
+      clear: () => setSaveWarn(null)
+    })
   if (fileMsg)
     notices.push({
       key: 'file',
@@ -2454,7 +3014,7 @@ export function App(): React.JSX.Element {
               const mode = e.target.value as TabStripMode
               setTabStrip(mode)
               if (mode === 'fixed' && showTabStrip) {
-                setScreens((prev) => fitStreams(prev, fixedStripPageH))
+                editScreens((prev) => fitStreams(prev, fixedStripPageH))
               }
             }}
           >
@@ -2563,7 +3123,19 @@ export function App(): React.JSX.Element {
               }}
             >
               {UI_ICONS.upload}
-              Import file
+              Import file or KIP
+            </button>
+            <button
+              type="button"
+              className="pop-item"
+              disabled={pathInfo.length === 0}
+              onClick={() => {
+                setMenuOpen(false)
+                onGenerate()
+              }}
+            >
+              {UI_ICONS.plus}
+              Generate from Signal K
             </button>
             <hr />
             <div className="pop-group">Panel</div>
@@ -2899,7 +3471,7 @@ export function App(): React.JSX.Element {
                     const on = e.target.checked
                     setStatusOverlay(on)
                     if (on) {
-                      setScreens((prev) =>
+                      editScreens((prev) =>
                         fitStreams(
                           prev,
                           displayH - STATUS_OVERLAY_HEIGHT - tabStripSpace
