@@ -130,11 +130,21 @@ function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
  *                            Signal K servers whose signalk-espos-hmi
  *                            displays the designer can push to.
  */
+/** The designer numbers its saves per page, so one it gave up on that
+ *  arrives after a later one was stored cannot replace it. */
+function saveOrder(req: Request): { page: string; seq: number } | undefined {
+  const m = /^([\w-]{1,64}):(\d{1,15})$/.exec(req.get('X-Save-Order') ?? '')
+  if (!m?.[1] || !m[2]) return undefined
+  return { page: m[1], seq: Number(m[2]) }
+}
+
 const plugin = (app: ServerAPI): Plugin => {
   const remote = new RemoteAccess(() => app.getDataDirPath())
   let layoutWrites: Promise<void> = Promise.resolve()
-  // the last stored save number per designer page (X-Save-Order); kept
-  // while the plugin runs, as a save given up on arrives within seconds
+  // The highest save number per designer page (X-Save-Order) that was
+  // stored or fenced; a save numbered at or below it is refused. Kept for
+  // the plugin's run: dropping one would let a save it holds back land. A
+  // page costs a few bytes, and only an admin can save.
   const savedOrder = new Map<string, number>()
   return {
     id: PLUGIN_ID,
@@ -284,23 +294,14 @@ const plugin = (app: ServerAPI): Plugin => {
           return
         }
         const body = JSON.stringify(req.body)
-        // The designer numbers its saves per page. One it gave up on may
-        // still arrive after a later one was stored; it must not replace
-        // that, so a number not above the last stored one is refused.
-        const order = /^([\w-]{1,64}):(\d{1,15})$/.exec(
-          req.get('X-Save-Order') ?? ''
-        )
-        const page = order?.[1]
-        const seq = order ? Number(order[2]) : undefined
+        const order = saveOrder(req)
         // One write at a time, in the order the saves arrive: two at once
         // would share the temporary file.
         let superseded = false
         const write = layoutWrites.then(async () => {
-          if (page !== undefined && seq !== undefined) {
-            if (seq <= (savedOrder.get(page) ?? -1)) {
-              superseded = true
-              return
-            }
+          if (order && order.seq <= (savedOrder.get(order.page) ?? -1)) {
+            superseded = true
+            return
           }
           const dir = app.getDataDirPath()
           await fs.mkdir(dir, { recursive: true })
@@ -308,16 +309,7 @@ const plugin = (app: ServerAPI): Plugin => {
           const tmp = `${file}.tmp`
           await fs.writeFile(tmp, body)
           await fs.rename(tmp, file)
-          if (page !== undefined && seq !== undefined) {
-            // most recent last, so the page dropped once there are many is
-            // the one that saved least recently; it has long gone
-            savedOrder.delete(page)
-            if (savedOrder.size >= 64) {
-              const oldest = savedOrder.keys().next().value
-              if (oldest !== undefined) savedOrder.delete(oldest)
-            }
-            savedOrder.set(page, seq)
-          }
+          if (order) savedOrder.set(order.page, order.seq)
         })
         layoutWrites = write.catch(() => undefined)
         try {
@@ -335,6 +327,25 @@ const plugin = (app: ServerAPI): Plugin => {
           const e = err as Error
           res.status(500).json({ error: e.message, stored: false })
         }
+      })
+
+      // A page whose save got no answer asks for every save it sent so far
+      // to be refused from now on, so it can read the saved layout without
+      // one of them landing after the read. In turn with the writes, so a
+      // save already queued is stored or refused before this answers.
+      router.post('/layout/fence', async (req: Request, res: Response) => {
+        const order = saveOrder(req)
+        if (!order) {
+          res.status(400).json({ error: 'X-Save-Order must be <page>:<n>' })
+          return
+        }
+        const fence = layoutWrites.then(() => {
+          if (order.seq > (savedOrder.get(order.page) ?? -1))
+            savedOrder.set(order.page, order.seq)
+        })
+        layoutWrites = fence.catch(() => undefined)
+        await fence
+        res.json({ ok: true })
       })
 
       // Forward arbitrary GET/POST to a device on the local network.

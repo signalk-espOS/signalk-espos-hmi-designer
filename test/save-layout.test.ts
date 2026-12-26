@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SaveRefused, saveLayout } from '../webapp/src/api'
+import { SaveRefused, fenceSaves, saveLayout } from '../webapp/src/api'
 import type { Layout } from '../webapp/src/schema'
 
 const layout = { schema: 1, widgets: [] } as unknown as Layout
@@ -28,6 +28,8 @@ describe('saveLayout', () => {
     await saveLayout(layout)
     await saveLayout(layout)
     const [a, b] = orders.map((o) => /^([\w-]+):(\d+)$/.exec(o))
+    expect(a).toBeTruthy()
+    expect(b).toBeTruthy()
     expect(a?.[1]).toBe(b?.[1])
     expect(Number(b?.[2])).toBe(Number(a?.[2]) + 1)
   })
@@ -47,5 +49,22 @@ describe('saveLayout', () => {
     const err = await saveLayout(layout).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(Error)
     expect(err).not.toBeInstanceOf(SaveRefused)
+  })
+
+  it('fences the saves sent so far', async () => {
+    const sent: Array<[string, string]> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init: RequestInit) => {
+        sent.push([url, new Headers(init.headers).get('X-Save-Order') ?? ''])
+        return Promise.resolve(new Response('{"ok":true}'))
+      })
+    )
+    await saveLayout(layout)
+    await fenceSaves()
+    const [save, fence] = sent
+    expect(fence?.[0]).toMatch(/\/layout\/fence$/)
+    expect(save?.[1]).toMatch(/^[\w-]+:\d+$/)
+    expect(fence?.[1]).toBe(save?.[1])
   })
 })

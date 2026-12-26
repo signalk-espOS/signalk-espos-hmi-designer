@@ -342,6 +342,17 @@ export async function saveLayout(
   }
 }
 
+/** Asks the plugin to refuse every save this page sent so far, so a read
+ *  after it cannot be overtaken by one of them; resolves once it has. */
+export async function fenceSaves(signal?: AbortSignal): Promise<void> {
+  const r = await fetch(`${PLUGIN_BASE}/layout/fence`, {
+    method: 'POST',
+    headers: { 'X-Save-Order': `${savePage}:${saveSeq - 1}` },
+    ...(signal ? { signal } : {})
+  })
+  if (!r.ok) throw new Error(`settle saves: HTTP ${r.status}`)
+}
+
 function storedNothing(body: string): boolean {
   try {
     const v = JSON.parse(body) as unknown

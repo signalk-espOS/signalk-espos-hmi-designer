@@ -99,6 +99,7 @@ import {
   matchDevice,
   pushLayout,
   resolveBindPath,
+  fenceSaves,
   saveLayout,
   SaveRefused,
   sortDevices,
@@ -2015,7 +2016,7 @@ export function App(): React.JSX.Element {
     setSaveWarn(
       e instanceof SaveRefused
         ? `${what} failed: ${why}`
-        : `${what} not confirmed: ${why}; the server may still store it, so Save again before you Load`
+        : `${what} not confirmed: ${why}; the server may still store it, until a Load settles that; Save again to store it`
     )
   }
 
@@ -2040,24 +2041,46 @@ export function App(): React.JSX.Element {
     })
   }
 
-  // why a Load was dropped: a save still out keeps dropping it
-  const dropNote = (): string =>
-    serverWrites.current.unanswered()
-      ? 'load: dropped, a save got no answer and may still be stored; Save again, then Load'
-      : 'load: dropped, a save ran meanwhile; Load again for the saved layout'
+  const dropNote =
+    'load: dropped, a save ran meanwhile; Load again for the saved layout'
+
+  /** Has the plugin refuse the saves of this page that got no answer, so
+   *  none lands after a read; false if it could not be asked. */
+  const settleSaves = async (signal: AbortSignal): Promise<boolean> => {
+    if (!serverWrites.current.unanswered()) return true
+    const done = serverWrites.current.start()
+    try {
+      await fenceSaves(signal)
+      // every save sent before it is now stored or refused for good; the
+      // warning stays, as the canvas may still not be what was stored
+      done('saved')
+      return true
+    } catch {
+      done('refused')
+      return false
+    }
+  }
 
   const loadFromServer = async (): Promise<void> => {
     const claim = claimCanvas()
     const edited = editedSince()
-    const overwritten = serverWrites.current.since()
     const nothing = (msg: string): void => {
       if (claim.newest()) setFileMsg(msg)
       claim.none(msg)
     }
+    // one deadline for settling and reading together
+    const deadline = deadlineSignal(SERVER_DEADLINE_MS)
+    if (!(await settleSaves(deadline))) {
+      nothing(
+        'load: dropped, a save got no answer and the server could not be reached to settle it; Load again'
+      )
+      return
+    }
+    const overwritten = serverWrites.current.since()
     try {
-      const saved = await loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
+      const saved = await loadSavedLayout(deadline)
       if (overwritten()) {
-        nothing(dropNote())
+        nothing(dropNote)
         return
       }
       if (!saved) {
@@ -2070,7 +2093,7 @@ export function App(): React.JSX.Element {
         // an edit made while the server answered wins, as it does over
         // an import or a generation
         if (edited()) return 'load: dropped, the layout changed meanwhile'
-        if (overwritten()) return dropNote()
+        if (overwritten()) return dropNote
         adoptLayoutRef.current?.(saved)
         savedCopy.current = 'known'
         setFileMsg(`${note}loaded from SK server`)
