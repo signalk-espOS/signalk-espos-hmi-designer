@@ -476,6 +476,43 @@ describe('layout persistence', () => {
     }
   })
 
+  it('drops the oldest page only once the layout is stored', async () => {
+    const order = path.join(dataDir, 'layout-order.json')
+    const pages = Array.from({ length: 1000 }, (_, i) => [`p${i}`, 1])
+    await fs.writeFile(order, JSON.stringify(pages))
+    const m = await mount(dataDir)
+    mounted = m
+    const rename = fs.rename.bind(fs)
+    let during: unknown
+    const spy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to).endsWith('layout.json'))
+        during = JSON.parse(await fs.readFile(order, 'utf-8'))
+      return rename(from, to)
+    })
+    try {
+      const res = await fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Save-Order': 'pageNew:0'
+        },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+      expect(res.status).toBe(200)
+    } finally {
+      spy.mockRestore()
+    }
+    // a stop before the layout lands would still find the oldest page
+    expect((during as unknown[]).length).toBe(1001)
+    const after = JSON.parse(await fs.readFile(order, 'utf-8')) as [
+      string,
+      number
+    ][]
+    expect(after.length).toBe(1000)
+    expect(after[0]?.[0]).toBe('p1')
+    expect(after.at(-1)?.[0]).toBe('pageNew')
+  })
+
   it('keeps a page that settled a Load among the pages it remembers', async () => {
     const order = path.join(dataDir, 'layout-order.json')
     await fs.writeFile(

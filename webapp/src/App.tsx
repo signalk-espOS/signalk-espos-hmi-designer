@@ -2164,6 +2164,10 @@ export function App(): React.JSX.Element {
         nothing(dropNote)
         return
       }
+      // recorded whether or not this copy is shown: the server's own may
+      // still change, so Save asks and Push does not save even when an
+      // edit or a newer import keeps the canvas as it is
+      if (pending) settle('pending')
       if (!saved) {
         // a save that could not be settled may still create the file:
         // saveOver() keeps asking while it has no answer

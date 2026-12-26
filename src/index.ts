@@ -200,17 +200,28 @@ const plugin = (app: ServerAPI): Plugin => {
     await fs.rename(tmp, orderFile())
     savedOrder = next
   }
-  // Sets a page's number and writes the order out; the page moves to the
-  // end, as the one that saved last.
-  const setOrder = async (page: string, seq: number): Promise<void> => {
-    const next = new Map(await loadOrder())
-    next.delete(page)
-    next.set(page, seq)
+  const trimmed = (order: Map<string, number>): Map<string, number> => {
+    const next = new Map(order)
     for (const p of next.keys()) {
       if (next.size <= ORDER_PAGES) break
       next.delete(p)
     }
-    await writeOrder(next)
+    return next
+  }
+  // Sets a page's number and writes the order out; the page moves to the
+  // end, as the one that saved last. `trim: false` keeps the oldest page
+  // for now, for a save whose layout is not written yet: dropping it only
+  // once that layout is in place means a stop in between costs no other
+  // page its place.
+  const setOrder = async (
+    page: string,
+    seq: number,
+    trim = true
+  ): Promise<void> => {
+    const next = new Map(await loadOrder())
+    next.delete(page)
+    next.set(page, seq)
+    await writeOrder(trim ? trimmed(next) : next)
   }
   return {
     id: PLUGIN_ID,
@@ -389,7 +400,7 @@ const plugin = (app: ServerAPI): Plugin => {
             }
             // written before the layout, so no save it refuses can land
             // after a restart
-            await setOrder(order.page, order.seq)
+            await setOrder(order.page, order.seq, false)
           }
           const dir = app.getDataDirPath()
           const file = path.join(dir, LAYOUT_FILE)
@@ -407,6 +418,14 @@ const plugin = (app: ServerAPI): Plugin => {
                 app.error(`could not write ${ORDER_FILE}: ${e.message}`)
               })
             throw err
+          }
+          const kept = await loadOrder()
+          if (kept.size > ORDER_PAGES) {
+            // the save is stored; a list one page too long until the next
+            // write is safe, so a failure here only waits for that one
+            await writeOrder(trimmed(kept)).catch((e: Error) => {
+              app.error(`could not write ${ORDER_FILE}: ${e.message}`)
+            })
           }
         })
         layoutWrites = write.catch(() => undefined)
