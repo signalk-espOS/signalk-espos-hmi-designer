@@ -433,31 +433,47 @@ const plugin = (app: ServerAPI): Plugin => {
       // to be refused from now on, so it can read the saved layout without
       // one of them landing after the read. In turn with the writes, so a
       // save already queued is stored or refused before this answers.
-      router.post('/layout/fence', async (req: Request, res: Response) => {
-        const order = saveOrder(req)
-        if (!order) {
-          res.status(400).json({ error: 'X-Save-Order must be <page>:<n>' })
-          return
-        }
-        const fence = layoutWrites.then(async () => {
-          const known = (await loadOrder()).get(order.page)
-          // written even when nothing rises, so the page moves to the
-          // newest end and is the last one to be dropped
-          await setOrder(
-            order.page,
-            known === undefined ? order.seq : Math.max(known, order.seq)
-          )
+      // A fence makes the plugin refuse, for good, the saves a page sent
+      // before it, so it is offered only where the server gates writes to
+      // plugin routes (2.34+, with access()): elsewhere anyone could shut a
+      // page out. There a Load goes ahead unfenced and says so.
+      if (typeof router.access === 'function') {
+        router.post('/layout/fence', async (req: Request, res: Response) => {
+          const order = saveOrder(req)
+          if (!order) {
+            res.status(400).json({ error: 'X-Save-Order must be <page>:<n>' })
+            return
+          }
+          const fence = layoutWrites.then(async () => {
+            const known = (await loadOrder()).get(order.page)
+            // written even when nothing rises, so the page moves to the
+            // newest end and is the last one to be dropped
+            await setOrder(
+              order.page,
+              known === undefined ? order.seq : Math.max(known, order.seq)
+            )
+          })
+          layoutWrites = fence.catch(() => undefined)
+          try {
+            await fence
+            res.json({ ok: true })
+          } catch (err) {
+            // the file system's message names server paths
+            app.error(
+              `could not write ${ORDER_FILE}: ${(err as Error).message}`
+            )
+            res.status(500).json({ error: 'could not keep the save order' })
+          }
         })
-        layoutWrites = fence.catch(() => undefined)
-        try {
-          await fence
-          res.json({ ok: true })
-        } catch (err) {
-          // the file system's message names server paths
-          app.error(`could not write ${ORDER_FILE}: ${(err as Error).message}`)
-          res.status(500).json({ error: 'could not keep the save order' })
-        }
-      })
+      } else {
+        // answered here rather than left to the server, so the page is
+        // sure to read it as "no fence" and go on with its Load
+        router.post('/layout/fence', (_req: Request, res: Response) => {
+          res
+            .status(404)
+            .json({ error: 'this server does not gate plugin writes' })
+        })
+      }
 
       // Forward arbitrary GET/POST to a device on the local network.
       // The webapp can't talk to a device directly because the browser

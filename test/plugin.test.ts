@@ -91,9 +91,10 @@ async function mount(dataDir: string): Promise<Mounted> {
   const p = plugin(app)
   if (!p.registerWithRouter) throw new Error('plugin has no registerWithRouter')
   const router = express.Router()
-  // PluginRouter adds access() on top of an express router; the plugin
-  // never calls it, so a plain router stands in.
-  p.registerWithRouter(router as PluginRouter)
+  // PluginRouter adds access() on top of an express router; the gating
+  // is the server's, so the router stands in for every level.
+  Object.assign(router, { access: () => router })
+  p.registerWithRouter(router as unknown as PluginRouter)
   const server = express()
     .use(express.json())
     .use(PREFIX, router)
@@ -995,6 +996,32 @@ describe('GET /devices', () => {
 })
 
 describe('route access', () => {
+  it('offers no fence on a server that gates no plugin route', async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), 'hmi-nogate-'))
+    const p = plugin(fakeApp(dir).app)
+    const router = express.Router()
+    p.registerWithRouter?.(router as PluginRouter)
+    const server = express()
+      .use(express.json())
+      .use(PREFIX, router)
+      .listen(0, '127.0.0.1')
+    await new Promise<void>((resolve) => server.once('listening', resolve))
+    try {
+      const res = await fetch(`${listeningUrl(server)}${PREFIX}/layout/fence`, {
+        method: 'POST',
+        headers: { 'X-Save-Order': 'pageA:0' }
+      })
+      // the status the Designer reads as "no fence here"
+      expect(res.status).toBe(404)
+      await expect(
+        fs.stat(path.join(dir, 'layout-order.json'))
+      ).rejects.toThrow()
+    } finally {
+      await closeServer(server)
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('opens the read routes to read-only users and keeps the writes admin-only', () => {
     const scoped: string[] = []
     const direct: string[] = []
