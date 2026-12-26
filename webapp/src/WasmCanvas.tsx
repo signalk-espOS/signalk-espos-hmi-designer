@@ -15,7 +15,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   PANEL_SCREEN,
+  parseTabIconArt,
   resolvePanelTheme,
+  type TabIconArt,
   type Layout,
   type PanelThemeMode,
   type Screen
@@ -46,6 +48,8 @@ interface JlpWasmModule extends ResizableWasm, ChartModule {
   _jlp_set_theme?: (modePtr: number) => number
   /** The kinds and fields this bundle renders; missing from old ones. */
   _jlp_widget_catalog?: () => number
+  /** The tab icons' artwork as JSON; missing from bundles before them. */
+  _jlp_icons?: () => number
   _malloc: (n: number) => number
   _free: (p: number) => void
   stringToUTF8: (str: string, ptr: number, maxBytes: number) => void
@@ -283,6 +287,9 @@ export interface WasmCanvasProps {
   panelTheme?: PanelThemeMode
   /** Called with status / error strings so the toolbar can surface them. */
   onStatus?: (msg: string) => void
+  /** Called once the bundle is loaded with its tab icon artwork, by
+   *  name; empty when the bundle has none. */
+  onIconArt?: (art: Map<string, TabIconArt>) => void
   /** Shown size relative to the device, set through the canvas's CSS
    *  size. A CSS transform on an ancestor instead throws off the SDL
    *  WebGL output, which reads the element's on-screen box. */
@@ -301,6 +308,7 @@ export function WasmCanvas({
   visible,
   panelTheme = 'auto',
   onStatus,
+  onIconArt,
   cssScale = 1
 }: WasmCanvasProps): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -351,6 +359,14 @@ export function WasmCanvas({
     // empty dep array is correct here. Later sizes go through the
     // resize effect below.
   }, []) // eslint-disable-line
+
+  useEffect(() => {
+    if (!modReady || !onIconArt) return
+    const icons = modReady._jlp_icons
+    onIconArt(
+      icons ? parseTabIconArt(modReady.UTF8ToString(icons())) : new Map()
+    )
+  }, [modReady, onIconArt])
 
   // Follow the connected device's size. Declared before the apply effect
   // so a size change and a layout change in the same render resize first
