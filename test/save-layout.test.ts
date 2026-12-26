@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SaveRefused, fenceSaves, saveLayout } from '../webapp/src/api'
+import {
+  FenceUnavailable,
+  SaveRefused,
+  fenceSaves,
+  saveLayout
+} from '../webapp/src/api'
 import type { Layout } from '../webapp/src/schema'
 
 const layout = { schema: 1, widgets: [] } as unknown as Layout
@@ -66,5 +71,16 @@ describe('saveLayout', () => {
     expect(fence?.[0]).toMatch(/\/layout\/fence$/)
     expect(save?.[1]).toMatch(/^[\w-]+:\d+$/)
     expect(fence?.[1]).toBe(save?.[1])
+  })
+
+  it('tells a plugin that cannot fence from one out of reach', async () => {
+    answer(404, 'Not Found')
+    await expect(fenceSaves()).rejects.toBeInstanceOf(FenceUnavailable)
+    answer(403, 'Forbidden')
+    await expect(fenceSaves()).rejects.toBeInstanceOf(FenceUnavailable)
+    answer(504, '<html>Gateway Timeout</html>')
+    const err = await fenceSaves().catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err).not.toBeInstanceOf(FenceUnavailable)
   })
 })

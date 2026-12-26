@@ -56,4 +56,15 @@ describe('createServerWrites', () => {
     expect(w.unanswered()).toBe(false)
     expect(w.since()()).toBe(false)
   })
+
+  it('reads past an unanswered save only when asked to', () => {
+    const w = createServerWrites()
+    w.start()('unknown')
+    const quiet = w.sinceSent()
+    expect(quiet()).toBe(false)
+    const busy = w.sinceSent()
+    w.start()
+    expect(busy()).toBe(true)
+    expect(w.sinceSent()()).toBe(true)
+  })
 })

@@ -99,6 +99,7 @@ import {
   matchDevice,
   pushLayout,
   resolveBindPath,
+  FenceUnavailable,
   fenceSaves,
   saveLayout,
   SaveRefused,
@@ -2013,9 +2014,13 @@ export function App(): React.JSX.Element {
 
   const warnSave = (what: string, e: unknown): void => {
     const why = e instanceof Error ? e.message : String(e)
+    // a refused save leaves an earlier one with no answer as it was
+    const earlier = serverWrites.current.unanswered()
+      ? '; an earlier save got no answer and the server may still store it, until a Load settles that; Save again to store this one'
+      : ''
     setSaveWarn(
       e instanceof SaveRefused
-        ? `${what} failed: ${why}`
+        ? `${what} failed: ${why}${earlier}`
         : `${what} not confirmed: ${why}; the server may still store it, until a Load settles that; Save again to store it`
     )
   }
@@ -2045,19 +2050,24 @@ export function App(): React.JSX.Element {
     'load: dropped, a save ran meanwhile; Load again for the saved layout'
 
   /** Has the plugin refuse the saves of this page that got no answer, so
-   *  none lands after a read; false if it could not be asked. */
-  const settleSaves = async (signal: AbortSignal): Promise<boolean> => {
-    if (!serverWrites.current.unanswered()) return true
+   *  none lands after a read. 'unfenced' when the plugin answered that it
+   *  cannot (an older plugin, a session that lost write access): the read
+   *  goes ahead, as it did before the fence, and says what may still land.
+   *  'failed' when the plugin could not be asked. */
+  const settleSaves = async (
+    signal: AbortSignal
+  ): Promise<'settled' | 'unfenced' | 'failed'> => {
+    if (!serverWrites.current.unanswered()) return 'settled'
     const done = serverWrites.current.start()
     try {
       await fenceSaves(signal)
       // every save sent before it is now stored or refused for good; the
       // warning stays, as the canvas may still not be what was stored
       done('saved')
-      return true
-    } catch {
+      return 'settled'
+    } catch (e) {
       done('refused')
-      return false
+      return e instanceof FenceUnavailable ? 'unfenced' : 'failed'
     }
   }
 
@@ -2070,13 +2080,21 @@ export function App(): React.JSX.Element {
     }
     // one deadline for settling and reading together
     const deadline = deadlineSignal(SERVER_DEADLINE_MS)
-    if (!(await settleSaves(deadline))) {
+    const settled = await settleSaves(deadline)
+    if (settled === 'failed') {
       nothing(
         'load: dropped, a save got no answer and the server could not be reached to settle it; Load again'
       )
       return
     }
-    const overwritten = serverWrites.current.since()
+    const overwritten =
+      settled === 'unfenced'
+        ? serverWrites.current.sinceSent()
+        : serverWrites.current.since()
+    const caveat =
+      settled === 'unfenced'
+        ? '; a save that got no answer could not be settled and may still replace it on the server'
+        : ''
     try {
       const saved = await loadSavedLayout(deadline)
       if (overwritten()) {
@@ -2096,7 +2114,7 @@ export function App(): React.JSX.Element {
         if (overwritten()) return dropNote
         adoptLayoutRef.current?.(saved)
         savedCopy.current = 'known'
-        setFileMsg(`${note}loaded from SK server`)
+        setFileMsg(`${note}loaded from SK server${caveat}`)
         return undefined
       })
     } catch (e) {

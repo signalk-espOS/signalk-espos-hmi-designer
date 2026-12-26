@@ -15,6 +15,9 @@ export interface ServerWrites {
   start(): (outcome: SaveOutcome) => void
   /** Call as the read is sent; the result says whether it is stale. */
   since(): () => boolean
+  /** As since(), for a read sent knowing a save that got no answer may
+   *  still land: stale only if a save runs or starts or ends meanwhile. */
+  sinceSent(): () => boolean
   /** Whether a save that got no answer still keeps reads stale. */
   unanswered(): boolean
 }
@@ -44,6 +47,11 @@ export function createServerWrites(): ServerWrites {
     since() {
       const at = events
       const during = running > 0 || unansweredAt >= 0
+      return () => during || events !== at
+    },
+    sinceSent() {
+      const at = events
+      const during = running > 0
       return () => during || events !== at
     },
     unanswered() {

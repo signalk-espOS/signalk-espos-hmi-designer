@@ -342,6 +342,11 @@ export async function saveLayout(
   }
 }
 
+/** The plugin answered but cannot settle saves: one without the fence
+ *  route, which has no save order to hold either, or a session that may
+ *  no longer write. */
+export class FenceUnavailable extends Error {}
+
 /** Asks the plugin to refuse every save this page sent so far, so a read
  *  after it cannot be overtaken by one of them; resolves once it has. */
 export async function fenceSaves(signal?: AbortSignal): Promise<void> {
@@ -350,7 +355,11 @@ export async function fenceSaves(signal?: AbortSignal): Promise<void> {
     headers: { 'X-Save-Order': `${savePage}:${saveSeq - 1}` },
     ...(signal ? { signal } : {})
   })
-  if (!r.ok) throw new Error(`settle saves: HTTP ${r.status}`)
+  if (!r.ok) {
+    const msg = `settle saves: HTTP ${r.status}`
+    if ([401, 403, 404, 405].includes(r.status)) throw new FenceUnavailable(msg)
+    throw new Error(msg)
+  }
 }
 
 function storedNothing(body: string): boolean {
