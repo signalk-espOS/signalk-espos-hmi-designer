@@ -3,33 +3,51 @@
  *  server may hold a new copy before its save answers, and a read sent
  *  while a save runs may be answered from before or after it, so a read
  *  sent while a save runs is stale, and so is one with any save started
- *  or ended after it was sent. */
+ *  or ended after it was sent. A save that got no answer (a deadline, a
+ *  lost connection) may still land on the server, as it does not stop a
+ *  write when the browser goes, so it keeps every read stale until a
+ *  save sent after it is stored. */
+export type SaveOutcome = 'saved' | 'refused' | 'unknown'
+
 export interface ServerWrites {
-  /** Call as the save is sent; the result once it answered or failed. */
-  start(): () => void
+  /** Call as the save is sent; the result with its outcome once it
+   *  answered or failed. */
+  start(): (outcome: SaveOutcome) => void
   /** Call as the read is sent; the result says whether it is stale. */
   since(): () => boolean
+  /** Whether a save that got no answer still keeps reads stale. */
+  unanswered(): boolean
 }
 
 export function createServerWrites(): ServerWrites {
   let events = 0
   let running = 0
+  // the event count when the last save that got no answer gave up, or -1
+  let unansweredAt = -1
   return {
     start() {
-      events++
+      const startedAt = ++events
       running++
       let ended = false
-      return () => {
+      return (outcome) => {
         if (ended) return
         ended = true
         running--
         events++
+        if (outcome === 'unknown') unansweredAt = events
+        // the server stores saves in the order they reach it, so only a
+        // save sent after the unanswered one gave up is surely newer
+        else if (outcome === 'saved' && startedAt > unansweredAt)
+          unansweredAt = -1
       }
     },
     since() {
       const at = events
-      const during = running > 0
+      const during = running > 0 || unansweredAt >= 0
       return () => during || events !== at
+    },
+    unanswered() {
+      return unansweredAt >= 0
     }
   }
 }

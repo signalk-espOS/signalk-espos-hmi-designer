@@ -100,6 +100,7 @@ import {
   pushLayout,
   resolveBindPath,
   saveLayout,
+  SaveRefused,
   sortDevices,
   setBrightness,
   type DiscoveredDevice,
@@ -914,7 +915,8 @@ export function App(): React.JSX.Element {
     void loadSavedLayout()
       .then((saved) => {
         if (!saved) {
-          savedCopy.current = 'known'
+          // none saved, unless a save meanwhile stored one after the read
+          if (!overwritten()) savedCopy.current = 'known'
           claim.none('')
           return
         }
@@ -1763,6 +1765,8 @@ export function App(): React.JSX.Element {
   /* ---- file ops: save / load / export / import / clear ---- */
 
   const [fileMsg, setFileMsg] = useState<string | null>(null)
+  // a save of the layout that failed or got no answer, until one is stored
+  const [saveWarn, setSaveWarn] = useState<string | null>(null)
 
   /** One-shot migration for layouts saved under v0.1 schema:
    *
@@ -1991,23 +1995,39 @@ export function App(): React.JSX.Element {
     await saveToServer()
   }
 
+  /** A save whose outcome the reads of the saved layout go by; one
+   *  with no answer may still be stored (serverWrites.ts). */
+  const saveTracked = async (layout: Layout): Promise<void> => {
+    const done = serverWrites.current.start()
+    try {
+      await saveLayout(layout, deadlineSignal(SERVER_DEADLINE_MS))
+      done('saved')
+      // one that overlapped a save given up on settles nothing
+      if (!serverWrites.current.unanswered()) setSaveWarn(null)
+    } catch (e) {
+      done(e instanceof SaveRefused ? 'refused' : 'unknown')
+      throw e
+    }
+  }
+
+  const warnSave = (what: string, e: unknown): void => {
+    const why = e instanceof Error ? e.message : String(e)
+    setSaveWarn(
+      e instanceof SaveRefused
+        ? `${what} failed: ${why}`
+        : `${what} not confirmed: ${why}; the server may still store it, so Save again before you Load`
+    )
+  }
+
   const saveToServer = async (): Promise<void> => {
     try {
       // the canvas as it is now: a confirmation may have waited
       // bounded, as a Load is dropped while a save runs
-      const done = serverWrites.current.start()
-      try {
-        await saveLayout(
-          layoutDocRef.current,
-          deadlineSignal(SERVER_DEADLINE_MS)
-        )
-      } finally {
-        done()
-      }
+      await saveTracked(layoutDocRef.current)
       savedCopy.current = 'known'
       setFileMsg('saved to SK server')
     } catch (e) {
-      setFileMsg(`save failed: ${e instanceof Error ? e.message : String(e)}`)
+      warnSave('save', e)
     }
   }
 
@@ -2020,6 +2040,12 @@ export function App(): React.JSX.Element {
     })
   }
 
+  // why a Load was dropped: a save still out keeps dropping it
+  const dropNote = (): string =>
+    serverWrites.current.unanswered()
+      ? 'load: dropped, a save got no answer and may still be stored; Save again, then Load'
+      : 'load: dropped, a save ran meanwhile; Load again for the saved layout'
+
   const loadFromServer = async (): Promise<void> => {
     const claim = claimCanvas()
     const edited = editedSince()
@@ -2031,9 +2057,7 @@ export function App(): React.JSX.Element {
     try {
       const saved = await loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
       if (overwritten()) {
-        nothing(
-          'load: dropped, a save ran meanwhile; Load again for the saved layout'
-        )
+        nothing(dropNote())
         return
       }
       if (!saved) {
@@ -2046,8 +2070,7 @@ export function App(): React.JSX.Element {
         // an edit made while the server answered wins, as it does over
         // an import or a generation
         if (edited()) return 'load: dropped, the layout changed meanwhile'
-        if (overwritten())
-          return 'load: dropped, a save ran meanwhile; Load again for the saved layout'
+        if (overwritten()) return dropNote()
         adoptLayoutRef.current?.(saved)
         savedCopy.current = 'known'
         setFileMsg(`${note}loaded from SK server`)
@@ -2394,8 +2417,8 @@ export function App(): React.JSX.Element {
       setPushResult(r)
       setPushLeftOut(leftOut)
       // Persist on successful device push (not on validation failure).
-      // Save errors are non-fatal — surface but don't overwrite the
-      // push success message.
+      // A save error does not undo the push; it shows beside the push
+      // result as its own notice.
       if (r.ok && edited()) {
         setFileMsg(
           'pushed; not saved on the SK server, as the layout changed during the push'
@@ -2407,16 +2430,10 @@ export function App(): React.JSX.Element {
         )
       } else if (r.ok) {
         try {
-          const done = serverWrites.current.start()
-          try {
-            await saveLayout(layoutDoc, deadlineSignal(SERVER_DEADLINE_MS))
-          } finally {
-            done()
-          }
+          await saveTracked(layoutDoc)
           savedCopy.current = 'known'
         } catch (e) {
-          // eslint-disable-next-line no-console
-          console.warn('layout saved on device but failed to persist on SK:', e)
+          warnSave('pushed; saving on the SK server', e)
         }
       }
     } catch (e) {
@@ -2855,6 +2872,13 @@ export function App(): React.JSX.Element {
       ok: false,
       text: shotErr,
       clear: () => setShotErr(null)
+    })
+  if (saveWarn)
+    notices.push({
+      key: 'save',
+      ok: false,
+      text: saveWarn,
+      clear: () => setSaveWarn(null)
     })
   if (fileMsg)
     notices.push({

@@ -132,6 +132,10 @@ function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
  */
 const plugin = (app: ServerAPI): Plugin => {
   const remote = new RemoteAccess(() => app.getDataDirPath())
+  let layoutWrites: Promise<void> = Promise.resolve()
+  // the last stored save number per designer page (X-Save-Order); kept
+  // while the plugin runs, as a save given up on arrives within seconds
+  const savedOrder = new Map<string, number>()
   return {
     id: PLUGIN_ID,
     name: 'HMI Designer',
@@ -274,20 +278,62 @@ const plugin = (app: ServerAPI): Plugin => {
 
       router.put('/layout', async (req: Request, res: Response) => {
         if (!req.body || typeof req.body !== 'object') {
-          res.status(400).json({ error: 'body must be JSON object' })
+          res
+            .status(400)
+            .json({ error: 'body must be JSON object', stored: false })
           return
         }
-        try {
+        const body = JSON.stringify(req.body)
+        // The designer numbers its saves per page. One it gave up on may
+        // still arrive after a later one was stored; it must not replace
+        // that, so a number not above the last stored one is refused.
+        const order = /^([\w-]{1,64}):(\d{1,15})$/.exec(
+          req.get('X-Save-Order') ?? ''
+        )
+        const page = order?.[1]
+        const seq = order ? Number(order[2]) : undefined
+        // One write at a time, in the order the saves arrive: two at once
+        // would share the temporary file.
+        let superseded = false
+        const write = layoutWrites.then(async () => {
+          if (page !== undefined && seq !== undefined) {
+            if (seq <= (savedOrder.get(page) ?? -1)) {
+              superseded = true
+              return
+            }
+          }
           const dir = app.getDataDirPath()
           await fs.mkdir(dir, { recursive: true })
           const file = path.join(dir, LAYOUT_FILE)
           const tmp = `${file}.tmp`
-          await fs.writeFile(tmp, JSON.stringify(req.body))
+          await fs.writeFile(tmp, body)
           await fs.rename(tmp, file)
+          if (page !== undefined && seq !== undefined) {
+            // most recent last, so the page dropped once there are many is
+            // the one that saved least recently; it has long gone
+            savedOrder.delete(page)
+            if (savedOrder.size >= 64) {
+              const oldest = savedOrder.keys().next().value
+              if (oldest !== undefined) savedOrder.delete(oldest)
+            }
+            savedOrder.set(page, seq)
+          }
+        })
+        layoutWrites = write.catch(() => undefined)
+        try {
+          await write
+          if (superseded) {
+            res.status(409).json({
+              error: 'a later save from this page is already stored',
+              stored: false
+            })
+            return
+          }
           res.json({ ok: true })
         } catch (err) {
+          // nothing replaced the saved file: the rename is the last step
           const e = err as Error
-          res.status(500).json({ error: e.message })
+          res.status(500).json({ error: e.message, stored: false })
         }
       })
 

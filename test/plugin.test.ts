@@ -238,7 +238,10 @@ describe('layout persistence', () => {
     mounted = await mount(dataDir)
     const res = await fetch(`${mounted.base}/layout`, { method: 'PUT' })
     expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: 'body must be JSON object' })
+    expect(await res.json()).toEqual({
+      error: 'body must be JSON object',
+      stored: false
+    })
   })
 
   it('round-trips the last saved layout', async () => {
@@ -258,6 +261,65 @@ describe('layout persistence', () => {
     expect(get.status).toBe(200)
     expect(get.headers.get('content-type')).toContain('application/json')
     expect(await get.json()).toEqual(second)
+  })
+
+  it('stores saves sent at once one after the other', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const layouts = Array.from({ length: 8 }, (_, i) => ({
+      schema: 1,
+      widgets: [{ kind: 'label', id: `w${i}`, text: 'x'.repeat(20_000) }]
+    }))
+    const puts = await Promise.all(
+      layouts.map((layout) =>
+        fetch(`${m.base}/layout`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(layout)
+        })
+      )
+    )
+    expect(puts.map((r) => r.status)).toEqual(layouts.map(() => 200))
+    const get = await fetch(`${m.base}/layout`)
+    const kept = (await get.json()) as { widgets: { id: string }[] }
+    expect(layouts.map((l) => l.widgets[0]?.id)).toContain(kept.widgets[0]?.id)
+    expect(await fs.readdir(dataDir)).toEqual(['layout.json'])
+  })
+
+  it('refuses a save from a page older than one it stored', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (id: string, order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [{ kind: 'label', id }] })
+      })
+    expect((await put('newer', 'pageA:2')).status).toBe(200)
+    const late = await put('older', 'pageA:1')
+    expect(late.status).toBe(409)
+    expect(await late.json()).toMatchObject({ stored: false })
+    // another page numbers its own saves
+    expect((await put('other', 'pageB:0')).status).toBe(200)
+    expect((await put('again', 'pageA:3')).status).toBe(200)
+    const get = await fetch(`${m.base}/layout`)
+    expect(await get.json()).toMatchObject({ widgets: [{ id: 'again' }] })
+  })
+
+  it('keeps the order of a page that saves again among many', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+    expect((await put('busy:1')).status).toBe(200)
+    for (let i = 0; i < 63; i++) await put(`p${i}:0`)
+    expect((await put('busy:2')).status).toBe(200)
+    await put('late:0')
+    expect((await put('busy:1')).status).toBe(409)
   })
 
   it('creates the data dir and leaves no temp file behind', async () => {

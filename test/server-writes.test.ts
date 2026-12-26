@@ -5,7 +5,7 @@ describe('createServerWrites', () => {
   it('keeps a read with no save since', () => {
     const w = createServerWrites()
     const done = w.start()
-    done()
+    done('saved')
     expect(w.since()()).toBe(false)
   })
 
@@ -21,7 +21,7 @@ describe('createServerWrites', () => {
     const done = w.start()
     const stale = w.since()
     expect(stale()).toBe(true)
-    done()
+    done('saved')
     expect(stale()).toBe(true)
     expect(w.since()()).toBe(false)
   })
@@ -29,9 +29,31 @@ describe('createServerWrites', () => {
   it('counts a save that ends twice once', () => {
     const w = createServerWrites()
     const done = w.start()
-    done()
+    done('saved')
     const stale = w.since()
-    done()
+    done('saved')
     expect(stale()).toBe(false)
+  })
+
+  it('keeps reads stale after a save with no answer', () => {
+    const w = createServerWrites()
+    w.start()('unknown')
+    expect(w.since()()).toBe(true)
+    expect(w.unanswered()).toBe(true)
+    // a refusal stores nothing, so it settles nothing
+    w.start()('refused')
+    expect(w.since()()).toBe(true)
+  })
+
+  it('settles an unanswered save only by a save sent after it', () => {
+    const w = createServerWrites()
+    const early = w.start()
+    const overlapping = w.start()
+    early('unknown')
+    overlapping('saved')
+    expect(w.unanswered()).toBe(true)
+    w.start()('saved')
+    expect(w.unanswered()).toBe(false)
+    expect(w.since()()).toBe(false)
   })
 })
