@@ -175,6 +175,27 @@ describe('importKip', () => {
     expect(widgets(r)[0]).toMatchObject({ type: 'arc', min: 0, max: 2 })
   })
 
+  it('names a gauge it draws as a value tile', () => {
+    const gauge = node('widget-gauge-ng-radial', {
+      displayName: 'Boost',
+      paths: {
+        gaugePath: {
+          path: 'self.propulsion.main.boostPressure',
+          convertUnitTo: 'bar'
+        }
+      },
+      displayScale: { lower: 0, upper: 2 }
+    })
+    const noArc = new Set([...KINDS].filter((k) => k !== 'arc'))
+    const r = importKip(kip(12, [gauge]), { ...opts, kinds: noArc })
+    expect(widgets(r)[0]).toMatchObject({ type: 'value' })
+    expect(r.partial).toEqual([
+      expect.objectContaining({
+        reason: 'a value tile, as the display has no arc'
+      })
+    ])
+  })
+
   it('keeps a small gauge range apart', () => {
     const tiny = node('widget-gauge-ng-radial', {
       paths: {

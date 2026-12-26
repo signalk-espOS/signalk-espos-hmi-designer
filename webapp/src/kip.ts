@@ -547,6 +547,11 @@ function convert(
         // a gauge with no scale reads as a plain number
         if (kind === 'slider' || !can('value'))
           return none(sc ? `the display has no ${kind}` : 'no scale set')
+        notes.push(
+          sc
+            ? `a value tile, as the display has no ${kind}`
+            : 'a value tile, as no scale is set'
+        )
         return one({
           type: 'value',
           label,

@@ -333,6 +333,9 @@ const plugin = (app: ServerAPI): Plugin => {
       // so the webapp can reload its last-pushed layout after a
       // browser refresh.
       readable.get('/layout', async (_req: Request, res: Response) => {
+        // after the saves already accepted, so a read never returns a copy
+        // one of them is about to replace
+        await layoutWrites
         try {
           const file = path.join(app.getDataDirPath(), LAYOUT_FILE)
           const data = await fs.readFile(file, 'utf-8')
@@ -398,7 +401,8 @@ const plugin = (app: ServerAPI): Plugin => {
           await write
           if (superseded) {
             res.status(409).json({
-              error: 'a later save from this page is already stored',
+              error:
+                'refused to keep the order: a later save from this page, or a Load, came first',
               stored: false
             })
             return

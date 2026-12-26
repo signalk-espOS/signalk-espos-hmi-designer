@@ -2103,7 +2103,6 @@ export function App(): React.JSX.Element {
       if (claim.newest()) setFileMsg(msg)
       claim.none(msg)
     }
-    // one deadline for settling and reading together
     const deadline = deadlineSignal(SERVER_DEADLINE_MS)
     const settled = await settleSaves(deadline)
     const unsettled = settled !== 'settled'
@@ -2116,10 +2115,8 @@ export function App(): React.JSX.Element {
         : settled === 'failed'
           ? '; the server could not settle a save that got no answer, which may still replace it there'
           : ''
-    // a fence that ran out the deadline leaves the read its own
-    const readDeadline = unsettled
-      ? deadlineSignal(SERVER_DEADLINE_MS)
-      : deadline
+    // the read gets its own: a slow fence may have used up the first
+    const readDeadline = deadlineSignal(SERVER_DEADLINE_MS)
     try {
       const saved = await loadSavedLayout(readDeadline)
       if (overwritten()) {
