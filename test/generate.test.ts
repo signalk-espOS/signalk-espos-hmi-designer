@@ -162,6 +162,36 @@ describe('generateScreens', () => {
     })
   })
 
+  it('shows a tank in the unit its capacity meta names', () => {
+    const ws = all(
+      generateScreens(BOAT, {
+        ...opts,
+        meta: (path) =>
+          path === 'tanks.fuel.0.capacity'
+            ? {
+                units: 'm3',
+                displayUnits: {
+                  symbol: 'gal',
+                  formula: 'value * 264.172',
+                  displayFormat: '0'
+                }
+              }
+            : undefined
+      }).screens
+    )
+    expect(
+      ws.find((w) => w.bind === 'tanks.fuel.0.currentLevel')?.display
+    ).toMatchObject({ unit: 'gal', scale: 264.172 })
+    // without its meta a tank keeps its litres
+    expect(
+      ws.find((w) => w.bind === 'tanks.freshWater.1.currentLevel')?.display
+    ).toBeUndefined()
+  })
+
+  it('asks for the capacity meta of a tank', () => {
+    expect(generateMetaPaths(BOAT)).toContain('tanks.fuel.0.capacity')
+  })
+
   it('falls back to tiles for kinds the display lacks', () => {
     const ws = all(
       generateScreens(BOAT, { ...opts, kinds: new Set<WidgetKind>(['value']) })

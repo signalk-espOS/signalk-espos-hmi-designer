@@ -11,6 +11,14 @@ import type { DisplayConfig, Screen, Widget, WidgetKind } from './schema'
 const KIP_GRID = 24
 const KIP_GRID_V11 = 12
 
+/** A table entry for a key the file supplies: never an inherited
+ *  property such as `constructor`. */
+function own<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(table, key)
+    ? table[key]
+    : undefined
+}
+
 const KIP_COLORS: Record<string, string> = {
   blue: '#3298ff',
   green: '#00d000',
@@ -196,7 +204,9 @@ interface Dashboard {
 
 function dashboardsOf(json: unknown): {
   source: string
-  si: boolean
+  /** Undefined when the file names no version (a dashboard on its own),
+   *  which leaves open whether its scales are in SI. */
+  si: boolean | undefined
   grid: number
   list: Dashboard[]
   datasets: Map<string, Obj>
@@ -241,7 +251,7 @@ function dashboardsOf(json: unknown): {
     if (isObj(ds) && typeof ds.uuid === 'string') datasets.set(ds.uuid, ds)
   return {
     source,
-    si: version !== undefined && version >= 22,
+    si: version === undefined ? undefined : version >= 22,
     grid: version === 11 ? KIP_GRID_V11 : KIP_GRID,
     list,
     datasets
@@ -380,7 +390,7 @@ function spread(
 
 function convert(
   node: Obj,
-  si: boolean,
+  si: boolean | undefined,
   can: (k: WidgetKind) => boolean,
   units: ((path: string) => KipUnits | undefined) | undefined,
   datasets: ReadonlyMap<string, Obj> = new Map()
@@ -398,9 +408,9 @@ function convert(
     isObj(paths) && isObj(paths[k]) ? (paths[k] as Obj) : undefined
   const pathOf = (k: string): string | null => kipPath(slot(k)?.path)
   const name = typeof cfg.displayName === 'string' ? cfg.displayName.trim() : ''
-  const color = KIP_COLORS[String(cfg.color ?? '').toLowerCase()]
+  const color = own(KIP_COLORS, String(cfg.color ?? '').toLowerCase())
   const tint = color ? { fg_color: color } : {}
-  const title = name || KIP_NAMES[sel] || sel || 'widget'
+  const title = name || own(KIP_NAMES, sel) || sel || 'widget'
   const none = (reason: string): Converted => ({
     parts: [],
     name: title,
@@ -446,7 +456,7 @@ function convert(
     const m = String(measureOf ?? slot(k)?.convertUnitTo ?? '')
     const server =
       !fixed && pathOfReading && units ? units(pathOfReading) : undefined
-    let u = KIP_MEASURES[m]
+    let u = own(KIP_MEASURES, m)
     if (server && server.scale !== 0)
       u = {
         a: 1 / server.scale,
@@ -484,7 +494,7 @@ function convert(
     const s = shown(k)
     const sc = isObj(cfg.displayScale) ? cfg.displayScale : {}
     // The scale as the file stored it, which may not be the unit shown.
-    const stored = KIP_MEASURES[String(slot(k)?.convertUnitTo ?? '')] ?? {
+    const stored = own(KIP_MEASURES, String(slot(k)?.convertUnitTo ?? '')) ?? {
       a: 1,
       b: 0
     }
@@ -498,6 +508,12 @@ function convert(
     const lo = bound(sc.lower)
     const hi = bound(sc.upper)
     if (lo === undefined || hi === undefined || !(hi > lo)) return null
+    if (si === undefined && (stored.a !== 1 || stored.b !== 0)) {
+      // read as KIP and SKip before 22 store it; SKip 22 and later keep it
+      // in SI, which a file with no version cannot tell
+      const note = `range read in ${s.display.unit || 'its unit'}, as the file names no version: check it`
+      if (!notes.includes(note)) notes.push(note)
+    }
     // six digits keep a small range such as 0..0.0004 m3/s apart
     const r = (v: number): number => Number(v.toPrecision(6))
     // a range finer than that keeps its bounds as they are
@@ -798,15 +814,24 @@ function convert(
       const tracked = Array.isArray(bms.trackedDevices)
         ? bms.trackedDevices.filter(isObj)
         : []
-      const ids = [
-        ...new Set(
-          tracked
-            .map((t) => (typeof t.id === 'string' ? t.id : ''))
-            .filter((id) => /^[A-Za-z0-9_-]+$/.test(id))
-        )
+      const all = [
+        ...new Set(tracked.map((t) => (typeof t.id === 'string' ? t.id : '')))
       ]
+      const ids = all.filter((id) => /^[A-Za-z0-9_-]+$/.test(id))
+      // a battery whose id is no path segment cannot be bound; say so
+      const dropped = all
+        .filter((id) => !ids.includes(id))
+        .map((id) =>
+          id === ''
+            ? 'a battery with no id left out'
+            : `battery "${id}" left out: its id is no Signal K path name`
+        )
       if (ids.length === 0)
-        return none('battery monitor with no batteries chosen')
+        return none(
+          all.length === 0
+            ? 'battery monitor with no batteries chosen'
+            : 'battery monitor whose batteries have no Signal K path name'
+        )
       if (!can('battery')) return none('the display has no battery widget')
       return spread(
         title,
@@ -821,7 +846,8 @@ function convert(
             time_bind: `${base}.capacity.timeRemaining`
           }
         }),
-        node
+        node,
+        dropped
       )
     }
     case 'widget-zones-state-panel': {
@@ -855,12 +881,12 @@ function convert(
         ? spread(title, made, node, notes)
         : none('zones panel with no paths')
     }
-    default:
+    default: {
+      const known = own(KIP_NAMES, sel)
       return none(
-        KIP_NAMES[sel]
-          ? `${KIP_NAMES[sel]} has no widget here`
-          : `unknown widget "${sel || '?'}"`
+        known ? `${known} has no widget here` : `unknown widget "${sel || '?'}"`
       )
+    }
   }
 }
 

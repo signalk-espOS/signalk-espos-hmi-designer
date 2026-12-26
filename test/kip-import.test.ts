@@ -175,6 +175,26 @@ describe('importKip', () => {
     expect(widgets(r)[0]).toMatchObject({ type: 'arc', min: 0, max: 2 })
   })
 
+  it('says a range may be off when the file names no version', () => {
+    const gauge = node('widget-gauge-ng-radial', {
+      displayName: 'Boost',
+      paths: {
+        gaugePath: {
+          path: 'self.propulsion.main.boostPressure',
+          convertUnitTo: 'bar'
+        }
+      },
+      displayScale: { lower: 0, upper: 2 }
+    })
+    const r = importKip([gauge], opts)
+    expect(widgets(r)[0]).toMatchObject({ type: 'arc', min: 0, max: 2 })
+    expect(r.partial.map((k) => k.reason)).toContain(
+      'range read in bar, as the file names no version: check it'
+    )
+    // with a version the reading is known
+    expect(importKip(kip(12, [gauge]), opts).partial).toEqual([])
+  })
+
   it('names a gauge it draws as a value tile', () => {
     const gauge = node('widget-gauge-ng-radial', {
       displayName: 'Boost',
@@ -556,6 +576,29 @@ describe('importKip', () => {
       voltage_bind: 'electrical.batteries.house.voltage'
     })
     expect(ws[2]?.x).toBe(504)
+    expect(importKip(kip(12, [group]), opts).partial).toEqual([
+      expect.objectContaining({
+        reason: 'battery "bad id" left out: its id is no Signal K path name'
+      })
+    ])
+  })
+
+  it('reads no inherited name as a unit or a colour', () => {
+    const r = importKip(
+      kip(12, [
+        {
+          ...numeric('self.navigation.log', 'constructor'),
+          x: 0,
+          y: 0,
+          w: 12,
+          h: 12
+        }
+      ]),
+      opts
+    )
+    const w = widgets(r)[0]
+    expect(w?.type).toBe('value')
+    expect(Number.isNaN(w && 'display' in w ? w.display?.scale : 0)).toBe(false)
   })
 
   it('keeps a sliver of a box on a small page', () => {

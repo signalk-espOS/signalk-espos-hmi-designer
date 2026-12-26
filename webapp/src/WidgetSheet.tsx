@@ -1069,7 +1069,14 @@ export function WidgetSheet(props: {
                     value={selected.display?.unit ?? ''}
                     onChange={(e) =>
                       updateWidget(selected.id, {
-                        display: withUnit(selected.display, e.target.value)
+                        display: withUnit(
+                          selected.display,
+                          e.target.value,
+                          // a tank's capacity path is in m³, drawn in litres
+                          selected.type === 'tank' && selected.capacity_bind
+                            ? 1000
+                            : 1
+                        )
                       })
                     }
                   />
@@ -1091,7 +1098,13 @@ export function WidgetSheet(props: {
                     value={selected.display?.offset ?? 0}
                     onChange={(n) =>
                       updateWidget(selected.id, {
-                        display: withDisplay(selected.display, { offset: n })
+                        display: withDisplay(
+                          selected.display,
+                          { offset: n },
+                          selected.type === 'tank' && selected.capacity_bind
+                            ? 1000
+                            : 1
+                        )
                       })
                     }
                   />
@@ -1533,7 +1546,11 @@ export function WidgetSheet(props: {
                     value={selected.display?.unit ?? 'kn'}
                     onChange={(e) =>
                       updateWidget(selected.id, {
-                        display: withUnit(selected.display, e.target.value)
+                        display: withUnit(
+                          selected.display,
+                          e.target.value,
+                          KNOTS_PER_MS
+                        )
                       })
                     }
                   />

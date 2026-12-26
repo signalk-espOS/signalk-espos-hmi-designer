@@ -320,7 +320,13 @@ function labelFor(info: PathInfo | undefined, fallback: string): string {
  *  calling `generateScreens`, so the tiles take the owner's units. */
 export function generateMetaPaths(info: readonly PathInfo[]): string[] {
   return info
-    .filter((i) => !i.announced && READINGS.some((r) => r.re.test(i.path)))
+    .filter(
+      (i) =>
+        !i.announced &&
+        (READINGS.some((r) => r.re.test(i.path)) ||
+          // a tank shows its volume in the capacity's unit
+          /^tanks\.[^.]+\.[^.]+\.capacity$/.test(i.path))
+    )
     .map((i) => i.path)
 }
 
@@ -342,6 +348,10 @@ export function generateScreens(
     const m = opts.meta?.(path)
     const d = m ? deriveDisplayDefaults(m) : null
     return d ?? fallbackDisplay(path, m?.units ?? byPath.get(path)?.units)
+  }
+  const volumeDisplay = (path: string): boolean => {
+    const m = opts.meta?.(path)
+    return m !== undefined && deriveDisplayDefaults(m) !== null
   }
   // A unitless reading leaves out its zero offset, which tells it from
   // the '' / 1 / 0 block widgets used to start with, as the importer does.
@@ -469,7 +479,12 @@ export function generateScreens(
           label,
           bind: i.path,
           ...(fluid ? { fluid } : {}),
-          ...(has(capacity) ? { capacity_bind: capacity } : {})
+          ...(has(capacity) ? { capacity_bind: capacity } : {}),
+          // the volume in the server's unit; without its meta the tank
+          // keeps its litres
+          ...(has(capacity) && volumeDisplay(capacity)
+            ? { display: displayOf(capacity) }
+            : {})
         })
       })
       used.add(i.path)

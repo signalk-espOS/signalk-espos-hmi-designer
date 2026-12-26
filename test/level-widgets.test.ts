@@ -322,6 +322,12 @@ describe('fillRestoredDisplay', () => {
       decimals: 2
     })
     expect(withUnit(undefined, '')).toEqual({ unit: '', scale: 1 })
+    // a widget that draws knots or litres without a block keeps them
+    expect(withUnit(undefined, '', 1.94384)).toEqual({
+      unit: '',
+      scale: 1.94384
+    })
+    expect(withUnit({ scale: 2 }, '', 1000)).toEqual({ unit: '', scale: 2 })
   })
   it('keeps a cleared unit when the offset is set back to 0', () => {
     const back = withDisplay({ unit: '', scale: 1, offset: 2 }, { offset: 0 })

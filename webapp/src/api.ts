@@ -716,9 +716,10 @@ export function fillRestoredDisplay(
  *  '' / 1 / 0 block for a new widget's and filling in the server's. */
 export function withUnit(
   cur: DisplayConfig | undefined,
-  unit: string
+  unit: string,
+  defaultScale = 1
 ): DisplayConfig {
-  return withDisplay(cur, { unit })
+  return withDisplay(cur, { unit }, defaultScale)
 }
 
 /** Any inspector edit of a display block, with the same rule: a block
@@ -727,7 +728,10 @@ export function withUnit(
  *  block as it was, still filled in from the server on reload. */
 export function withDisplay(
   cur: DisplayConfig | undefined,
-  patch: Partial<DisplayConfig>
+  patch: Partial<DisplayConfig>,
+  /** The scale the widget draws with while its block names none (knots
+   *  for wind, litres for a tank's volume), kept when one is written. */
+  defaultScale = 1
 ): DisplayConfig {
   const next: DisplayConfig = { ...(cur ?? {}), ...patch }
   const chosen = 'unit' in patch || 'scale' in patch || 'offset' in patch
@@ -735,7 +739,7 @@ export function withDisplay(
     if (next.offset === 0) delete next.offset
     // without a scale a reload takes the block for a new widget's and
     // fills in the server's unit again
-    if (next.scale === undefined) next.scale = 1
+    if (next.scale === undefined) next.scale = defaultScale
   }
   return next
 }

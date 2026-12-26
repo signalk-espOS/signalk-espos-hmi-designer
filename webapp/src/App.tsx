@@ -899,6 +899,9 @@ export function App(): React.JSX.Element {
   // a Save go ahead without asking and a Push save over it; this holds
   // whichever Load, import or edit took the canvas first.
   const savedCopy = useRef<SavedCopy>('reading')
+  // Saves stored from here: a Load sent before one says nothing about
+  // the copy the server now holds.
+  const savesStored = useRef(0)
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -1996,6 +1999,7 @@ export function App(): React.JSX.Element {
     const doc = layoutDocRef.current
     try {
       await saveLayout(doc)
+      savesStored.current++
       savedCopy.current = 'known'
       // an import, a generation or an edit while the save ran is not in it
       setFileMsg(
@@ -2024,13 +2028,18 @@ export function App(): React.JSX.Element {
       if (claim.newest()) setFileMsg(msg)
       claim.none(msg)
     }
+    const stored = savesStored.current
+    const current = (): boolean => savesStored.current === stored
     try {
       const saved = await loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
       if (!saved) {
-        if (claim.newest()) savedCopy.current = 'known'
+        if (claim.newest() && current()) savedCopy.current = 'known'
         nothing('no saved layout on server')
         return
       }
+      // the server holds a copy this canvas has not shown until it lands:
+      // an edit or a newer import that keeps the canvas leaves Save asking
+      if (current()) savedCopy.current = 'unseen'
       checkLayout(saved)
       claim.land((before) => {
         // an edit made while the server answered wins, as it does over
@@ -2402,6 +2411,7 @@ export function App(): React.JSX.Element {
       } else if (r.ok) {
         try {
           await saveLayout(layoutDoc)
+          savesStored.current++
           savedCopy.current = 'known'
         } catch (e) {
           setFileMsg(
