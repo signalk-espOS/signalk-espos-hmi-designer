@@ -644,9 +644,9 @@ function widgetProblem(raw: unknown): string | null {
 const SERVER_DEADLINE_MS = 15_000
 
 /** The SK server's saved layout as this canvas knows it: still being
- *  read at start, unreadable, there but never shown, shown or written
- *  from here while a save with no answer may still replace it, or none
- *  or shown (or written from here). */
+ *  read at start, unreadable, there but never shown, or none or shown
+ *  (or written from here). 'unsettled' is never stored: it is 'known'
+ *  while a save with no answer may still replace it (saveOver). */
 type SavedCopy = 'reading' | 'unread' | 'unseen' | 'unsettled' | 'known'
 // what Save asks before it writes over a saved layout not shown here
 const SAVE_OVER: Record<SavedCopy, string | null> = {
@@ -830,8 +830,14 @@ export function App(): React.JSX.Element {
       })
     }
   const setScreen = onActiveScreen(editScreens)
-  // The server's units filled into a bind: not the user's change.
-  const prefillScreen = onActiveScreen(setScreens)
+  // The server's units filled into a bind: not the user's change. On
+  // every screen, as the fill matches by widget id and bind: the screens
+  // may have been reordered or the active one changed while the fetch ran.
+  const prefillScreen = (
+    screenId: string | undefined,
+    fill: (prev: Screen) => Screen
+  ): void =>
+    setScreens((prev) => prev.map((s) => (s.id === screenId ? fill(s) : s)))
   const [pathZones, setPathZones] = useState<Map<string, MetaZone[]>>(
     () => new Map()
   )
@@ -1476,6 +1482,9 @@ export function App(): React.JSX.Element {
     // bridge (which subjects by the literal bind string) still gets it
     // under the right key.
     const { skPath } = resolveBindPath(path, paths)
+    // by id: the screens may move or the active one change meanwhile, and
+    // widget ids repeat across screens
+    const screenId = screens[activeIdx]?.id
     // A layout adopted meanwhile (a Load, an import) owns its units.
     const adoption = adoptions.current
     void fetchPathMeta(skPath).then((meta) => {
@@ -1496,7 +1505,7 @@ export function App(): React.JSX.Element {
       }
       const d = deriveDisplayDefaults(meta)
       if (!d) return
-      prefillScreen((prev) => ({
+      prefillScreen(screenId, (prev) => ({
         ...prev,
         widgets: prev.widgets.map((w) => {
           // The bind may have been changed again before this fetch resolved.
@@ -1539,6 +1548,7 @@ export function App(): React.JSX.Element {
     }))
     if (!bind) return
     const { skPath } = resolveBindPath(bind, paths)
+    const screenId = screens[activeIdx]?.id
     // A layout adopted meanwhile (a Load, an import) owns its units.
     const adoption = adoptions.current
     void fetchPathMeta(skPath).then((meta) => {
@@ -1560,7 +1570,7 @@ export function App(): React.JSX.Element {
       // Only fills empty/default fields, never a user-set value.
       const d = deriveDisplayDefaults(meta)
       if (!d) return
-      prefillScreen((prev) => ({
+      prefillScreen(screenId, (prev) => ({
         ...prev,
         widgets: prev.widgets.map((wid) => {
           if (wid.id !== id || wid.type !== 'bargroup') return wid
@@ -1986,9 +1996,16 @@ export function App(): React.JSX.Element {
     hydrateLayoutMeta(layoutDoc, paths, true)
   }, [paths])
 
+  /** The saved copy as Save and Push go by: one written or shown here
+   *  that a save with no answer may still replace is not known. */
+  const saveOver = (): SavedCopy =>
+    savedCopy.current === 'known' && serverWrites.current.unanswered()
+      ? 'unsettled'
+      : savedCopy.current
+
   const onSave = async (): Promise<void> => {
     setFileMsg(null)
-    const ask = SAVE_OVER[savedCopy.current]
+    const ask = SAVE_OVER[saveOver()]
     if (ask) {
       setPendingConfirm({
         message: ask,
@@ -2036,11 +2053,7 @@ export function App(): React.JSX.Element {
       // the canvas as it is now: a confirmation may have waited
       // bounded, as a Load is dropped while a save runs
       await saveTracked(layoutDocRef.current)
-      // a save with no answer that an older plugin stored this beside may
-      // still replace it
-      savedCopy.current = serverWrites.current.unanswered()
-        ? 'unsettled'
-        : 'known'
+      savedCopy.current = 'known'
       setFileMsg('saved to SK server')
     } catch (e) {
       warnSave('save', e)
@@ -2103,17 +2116,20 @@ export function App(): React.JSX.Element {
         : settled === 'failed'
           ? '; the server could not settle a save that got no answer, which may still replace it there'
           : ''
-    const after = unsettled ? 'unsettled' : 'known'
+    // a fence that ran out the deadline leaves the read its own
+    const readDeadline = unsettled
+      ? deadlineSignal(SERVER_DEADLINE_MS)
+      : deadline
     try {
-      const saved = await loadSavedLayout(deadline)
+      const saved = await loadSavedLayout(readDeadline)
       if (overwritten()) {
         nothing(dropNote)
         return
       }
       if (!saved) {
-        // a save that could not be settled may still create the file, so
-        // Save asks before it writes over one
-        savedCopy.current = after
+        // a save that could not be settled may still create the file:
+        // saveOver() keeps asking while it has no answer
+        savedCopy.current = 'known'
         nothing(`no saved layout on server${caveat}`)
         return
       }
@@ -2124,8 +2140,8 @@ export function App(): React.JSX.Element {
         if (edited()) return 'load: dropped, the layout changed meanwhile'
         if (overwritten()) return dropNote
         adoptLayoutRef.current?.(saved)
-        // as above: what is shown may still be replaced
-        savedCopy.current = after
+        // as above, saveOver() asks while a save may still replace it
+        savedCopy.current = 'known'
         setFileMsg(`${note}loaded from SK server${caveat}`)
         return undefined
       })
@@ -2216,13 +2232,19 @@ export function App(): React.JSX.Element {
           }
           r = importKip(json, { ...opts, units: (p) => units.get(p) })
         }
-        if (r.screens.length === 0)
+        if (r.screens.length === 0) {
+          const none = r.skipped.map((k) => `${k.widget} (${k.reason})`)
+          if (none.length > 4)
+            console.warn(
+              `import of ${file.name}\nleft out:\n${r.skipped.map((k) => `${k.dashboard}: ${k.widget} (${k.reason})`).join('\n')}`
+            )
           throw new Error(
             `no widget of this ${r.source} file has a match here` +
-              (r.skipped[0]
-                ? ` (${r.skipped[0].widget}: ${r.skipped[0].reason})`
+              (none.length > 0
+                ? ` (${none.slice(0, 4).join(', ')}${none.length > 4 ? `, and ${none.length - 4} more, listed in the browser console` : ''})`
                 : '')
           )
+        }
         const kip = r
         const adoptKip = (note: string): void => {
           const r = kip
@@ -2476,20 +2498,18 @@ export function App(): React.JSX.Element {
         setFileMsg(
           'pushed; not saved on the SK server, as the layout changed during the push'
         )
-      } else if (r.ok && savedCopy.current !== 'known') {
+      } else if (r.ok && saveOver() !== 'known') {
         // the server's own copy was never shown here, or may still be
         // replaced; Save asks first
         setFileMsg(
-          savedCopy.current === 'unsettled'
+          saveOver() === 'unsettled'
             ? 'pushed; not saved on the SK server, where a save that got no answer may still land; Save to store it'
             : 'pushed; not saved on the SK server, whose saved layout was never shown here'
         )
       } else if (r.ok) {
         try {
           await saveTracked(layoutDoc)
-          savedCopy.current = serverWrites.current.unanswered()
-            ? 'unsettled'
-            : 'known'
+          savedCopy.current = 'known'
         } catch (e) {
           warnSave('pushed; saving on the SK server', e)
         }
