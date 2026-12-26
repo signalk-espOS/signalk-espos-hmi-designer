@@ -644,9 +644,10 @@ function widgetProblem(raw: unknown): string | null {
 const SERVER_DEADLINE_MS = 15_000
 
 /** The SK server's saved layout as this canvas knows it: still being
- *  read at start, unreadable, there but never shown, or none or shown
- *  (or written from here). */
-type SavedCopy = 'reading' | 'unread' | 'unseen' | 'known'
+ *  read at start, unreadable, there but never shown, shown or written
+ *  from here while a save with no answer may still replace it, or none
+ *  or shown (or written from here). */
+type SavedCopy = 'reading' | 'unread' | 'unseen' | 'unsettled' | 'known'
 // what Save asks before it writes over a saved layout not shown here
 const SAVE_OVER: Record<SavedCopy, string | null> = {
   reading:
@@ -655,6 +656,8 @@ const SAVE_OVER: Record<SavedCopy, string | null> = {
     'The layout saved on the SK server could not be read here. Save over it?',
   unseen:
     'The layout saved on the SK server was never loaded here. Save over it?',
+  unsettled:
+    'A save that got no answer may still replace the layout on the SK server, so it may not be the one shown here. Save over it?',
   known: null
 }
 
@@ -2033,7 +2036,11 @@ export function App(): React.JSX.Element {
       // the canvas as it is now: a confirmation may have waited
       // bounded, as a Load is dropped while a save runs
       await saveTracked(layoutDocRef.current)
-      savedCopy.current = 'known'
+      // a save with no answer that an older plugin stored this beside may
+      // still replace it
+      savedCopy.current = serverWrites.current.unanswered()
+        ? 'unsettled'
+        : 'known'
       setFileMsg('saved to SK server')
     } catch (e) {
       warnSave('save', e)
@@ -2056,7 +2063,9 @@ export function App(): React.JSX.Element {
    *  none lands after a read. 'unfenced' when the plugin answered that it
    *  cannot (an older plugin, a session that lost write access): the read
    *  goes ahead, as it did before the fence, and says what may still land.
-   *  'failed' when the plugin could not be asked. */
+   *  'failed' when the plugin could not be asked or could not record the
+   *  fence: the read still goes ahead, as the saved copy may be the one
+   *  thing worth seeing, and says the same. */
   const settleSaves = async (
     signal: AbortSignal
   ): Promise<'settled' | 'unfenced' | 'failed'> => {
@@ -2084,20 +2093,17 @@ export function App(): React.JSX.Element {
     // one deadline for settling and reading together
     const deadline = deadlineSignal(SERVER_DEADLINE_MS)
     const settled = await settleSaves(deadline)
-    if (settled === 'failed') {
-      nothing(
-        'load: dropped, a save got no answer and the server could not be reached to settle it; Load again'
-      )
-      return
-    }
-    const overwritten =
-      settled === 'unfenced'
-        ? serverWrites.current.sinceSent()
-        : serverWrites.current.since()
+    const unsettled = settled !== 'settled'
+    const overwritten = unsettled
+      ? serverWrites.current.sinceSent()
+      : serverWrites.current.since()
     const caveat =
       settled === 'unfenced'
         ? '; a save that got no answer could not be settled and may still replace it on the server'
-        : ''
+        : settled === 'failed'
+          ? '; the server could not settle a save that got no answer, which may still replace it there'
+          : ''
+    const after = unsettled ? 'unsettled' : 'known'
     try {
       const saved = await loadSavedLayout(deadline)
       if (overwritten()) {
@@ -2107,7 +2113,7 @@ export function App(): React.JSX.Element {
       if (!saved) {
         // a save that could not be settled may still create the file, so
         // Save asks before it writes over one
-        savedCopy.current = settled === 'unfenced' ? 'unseen' : 'known'
+        savedCopy.current = after
         nothing(`no saved layout on server${caveat}`)
         return
       }
@@ -2119,7 +2125,7 @@ export function App(): React.JSX.Element {
         if (overwritten()) return dropNote
         adoptLayoutRef.current?.(saved)
         // as above: what is shown may still be replaced
-        savedCopy.current = settled === 'unfenced' ? 'unseen' : 'known'
+        savedCopy.current = after
         setFileMsg(`${note}loaded from SK server${caveat}`)
         return undefined
       })
@@ -2471,14 +2477,19 @@ export function App(): React.JSX.Element {
           'pushed; not saved on the SK server, as the layout changed during the push'
         )
       } else if (r.ok && savedCopy.current !== 'known') {
-        // the server's own copy was never shown here; Save asks first
+        // the server's own copy was never shown here, or may still be
+        // replaced; Save asks first
         setFileMsg(
-          'pushed; not saved on the SK server, whose saved layout was never shown here'
+          savedCopy.current === 'unsettled'
+            ? 'pushed; not saved on the SK server, where a save that got no answer may still land; Save to store it'
+            : 'pushed; not saved on the SK server, whose saved layout was never shown here'
         )
       } else if (r.ok) {
         try {
           await saveTracked(layoutDoc)
-          savedCopy.current = 'known'
+          savedCopy.current = serverWrites.current.unanswered()
+            ? 'unsettled'
+            : 'known'
         } catch (e) {
           warnSave('pushed; saving on the SK server', e)
         }
