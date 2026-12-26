@@ -36,6 +36,8 @@ const ORDER_FILE = 'layout-order.json'
 // only after this many others saved since, long after any save of it could
 // still be on its way. Counted, not timed, so a clock step drops nothing.
 const ORDER_PAGES = 1000
+// how long a read of the layout waits for queued saves before it reads anyway
+const READ_WAIT_MS = 10_000
 
 /**
  * signalk-espos-manager's device broker (its src/broker/), present while
@@ -334,8 +336,19 @@ const plugin = (app: ServerAPI): Plugin => {
       // browser refresh.
       readable.get('/layout', async (_req: Request, res: Response) => {
         // after the saves already accepted, so a read never returns a copy
-        // one of them is about to replace
-        await layoutWrites
+        // one of them is about to replace; bounded, so a stalled write
+        // does not keep the saved copy from being read
+        const caughtUp = await within(
+          layoutWrites.then(() => true),
+          READ_WAIT_MS,
+          false
+        )
+        if (!caughtUp) {
+          // the copy on disk may be about to be replaced: no answer beats
+          // an old one taken for current
+          res.status(503).json({ error: 'a save is still being stored' })
+          return
+        }
         try {
           const file = path.join(app.getDataDirPath(), LAYOUT_FILE)
           const data = await fs.readFile(file, 'utf-8')

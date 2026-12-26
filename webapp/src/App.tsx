@@ -2083,15 +2083,18 @@ export function App(): React.JSX.Element {
     signal: AbortSignal
   ): Promise<'settled' | 'unfenced' | 'failed'> => {
     if (!serverWrites.current.unanswered()) return 'settled'
-    const done = serverWrites.current.start()
+    // the fence would refuse a save still on its way, which the operator
+    // waits for; the read is dropped anyway, as a save overlaps it
+    if (serverWrites.current.running()) return 'unfenced'
+    const done = serverWrites.current.fence()
     try {
       await fenceSaves(signal)
       // every save sent before it is now stored or refused for good; the
       // warning stays, as the canvas may still not be what was stored
-      done('saved')
+      done(true)
       return 'settled'
     } catch (e) {
-      done('refused')
+      done(false)
       return e instanceof FenceUnavailable ? 'unfenced' : 'failed'
     }
   }

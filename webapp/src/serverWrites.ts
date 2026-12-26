@@ -20,6 +20,13 @@ export interface ServerWrites {
   sinceSent(): () => boolean
   /** Whether a save that got no answer still keeps reads stale. */
   unanswered(): boolean
+  /** Whether a save is waiting for its answer now. */
+  running(): boolean
+  /** Call as a fence is sent (the plugin refusing every save sent so
+   *  far); the result with whether it went through. A fence writes no
+   *  layout, so it makes no read stale; one that went through settles the
+   *  saves that got no answer before it was sent. */
+  fence(): (ok: boolean) => void
 }
 
 export function createServerWrites(): ServerWrites {
@@ -58,6 +65,15 @@ export function createServerWrites(): ServerWrites {
     },
     unanswered() {
       return unansweredAt >= 0
+    },
+    running() {
+      return running > 0
+    },
+    fence() {
+      const sentAt = events
+      return (ok) => {
+        if (ok && unansweredAt >= 0 && unansweredAt <= sentAt) unansweredAt = -1
+      }
     }
   }
 }

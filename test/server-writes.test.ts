@@ -68,6 +68,39 @@ describe('createServerWrites', () => {
     expect(w.sinceSent()()).toBe(true)
   })
 
+  it('settles by a fence what got no answer before it', () => {
+    const w = createServerWrites()
+    w.start()('unknown')
+    const read = w.since()
+    const done = w.fence()
+    w.fence()(false)
+    expect(w.unanswered()).toBe(true)
+    done(true)
+    expect(w.unanswered()).toBe(false)
+    // a fence writes no layout
+    expect(w.running()).toBe(false)
+    expect(w.sinceSent()()).toBe(false)
+    expect(read()).toBe(true)
+  })
+
+  it('settles nothing by a fence sent before the save gave up', () => {
+    const w = createServerWrites()
+    const save = w.start()
+    const done = w.fence()
+    save('unknown')
+    done(true)
+    expect(w.unanswered()).toBe(true)
+  })
+
+  it('tells a save waiting for its answer', () => {
+    const w = createServerWrites()
+    expect(w.running()).toBe(false)
+    const done = w.start()
+    expect(w.running()).toBe(true)
+    done('unknown')
+    expect(w.running()).toBe(false)
+  })
+
   it('settles nothing by a save the plugin did not order', () => {
     const w = createServerWrites()
     w.start()('unknown')
