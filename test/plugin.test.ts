@@ -420,6 +420,85 @@ describe('layout persistence', () => {
     expect(await get.json()).toMatchObject({ widgets: [{ id: 'later' }] })
   })
 
+  it('marks a read that a stalled save is still ahead of', async () => {
+    const m = await mount(dataDir)
+    mounted = m
+    const put = (id: string, order: string): ReturnType<typeof fetch> =>
+      fetch(`${m.base}/layout`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Save-Order': order },
+        body: JSON.stringify({ schema: 1, widgets: [{ kind: 'label', id }] })
+      })
+    expect((await put('kept', 'pageA:0')).status).toBe(200)
+    const settled = await fetch(`${m.base}/layout`)
+    expect(settled.headers.get('x-layout-pending')).toBeNull()
+    let release = (): void => {}
+    const rename = fs.rename.bind(fs)
+    const stall = vi.spyOn(fs, 'rename').mockImplementationOnce(
+      (from, to) =>
+        new Promise<void>((resolve, reject) => {
+          release = () => {
+            release = () => {}
+            rename(from, to).then(resolve, reject)
+          }
+        })
+    )
+    try {
+      const stalled = put('late', 'pageA:1')
+      await vi.waitFor(() => expect(stall).toHaveBeenCalled())
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      let answered = false
+      const read = fetch(`${m.base}/layout`).finally(() => {
+        answered = true
+      })
+      // the read's wait runs on the faked clock, the HTTP round trip on
+      // real I/O, so step one and give the other its turn
+      for (let i = 0; i < 100 && !answered; i++) {
+        await vi.advanceTimersByTimeAsync(1_000)
+        await new Promise((r) => setImmediate(r))
+      }
+      vi.useRealTimers()
+      const res = await read
+      expect(res.status).toBe(200)
+      expect(res.headers.get('x-layout-pending')).toBe('1')
+      // the last copy stored, not the one still on its way
+      expect(await res.json()).toMatchObject({ widgets: [{ id: 'kept' }] })
+      release()
+      expect((await stalled).status).toBe(200)
+      const after = await fetch(`${m.base}/layout`)
+      expect(after.headers.get('x-layout-pending')).toBeNull()
+      expect(await after.json()).toMatchObject({ widgets: [{ id: 'late' }] })
+    } finally {
+      vi.useRealTimers()
+      release()
+      stall.mockRestore()
+    }
+  })
+
+  it('keeps a page that settled a Load among the pages it remembers', async () => {
+    const order = path.join(dataDir, 'layout-order.json')
+    await fs.writeFile(
+      order,
+      JSON.stringify([
+        ['pageA', 3],
+        ['pageB', 1]
+      ])
+    )
+    const m = await mount(dataDir)
+    mounted = m
+    // a fence that raises nothing still moves the page to the newest end
+    const res = await fetch(`${m.base}/layout/fence`, {
+      method: 'POST',
+      headers: { 'X-Save-Order': 'pageA:1' }
+    })
+    expect(res.status).toBe(200)
+    const kept: unknown = JSON.parse(await fs.readFile(order, 'utf-8'))
+    expect(kept).toEqual([
+      ['pageB', 1],
+      ['pageA', 3]
+    ])
+  })
+
   it('creates the data dir and leaves no temp file behind', async () => {
     const nested = path.join(dataDir, 'not', 'yet', 'there')
     mounted = await mount(nested)

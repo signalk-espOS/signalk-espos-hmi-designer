@@ -343,12 +343,12 @@ const plugin = (app: ServerAPI): Plugin => {
           READ_WAIT_MS,
           false
         )
-        if (!caughtUp) {
-          // the copy on disk may be about to be replaced: no answer beats
-          // an old one taken for current
-          res.status(503).json({ error: 'a save is still being stored' })
-          return
-        }
+        // past the wait the copy on disk is still sent, as it may be the
+        // one thing worth seeing, but marked: a save ahead of the read may
+        // yet replace it, so the page must not take it as current
+        if (!caughtUp) res.set('X-Layout-Pending', '1')
+        // a cached answer revalidated later would keep the mark, or drop it
+        res.set('Cache-Control', 'no-store')
         try {
           const file = path.join(app.getDataDirPath(), LAYOUT_FILE)
           const data = await fs.readFile(file, 'utf-8')
@@ -441,8 +441,12 @@ const plugin = (app: ServerAPI): Plugin => {
         }
         const fence = layoutWrites.then(async () => {
           const known = (await loadOrder()).get(order.page)
-          if (known === undefined || order.seq > known)
-            await setOrder(order.page, order.seq)
+          // written even when nothing rises, so the page moves to the
+          // newest end and is the last one to be dropped
+          await setOrder(
+            order.page,
+            known === undefined ? order.seq : Math.max(known, order.seq)
+          )
         })
         layoutWrites = fence.catch(() => undefined)
         try {

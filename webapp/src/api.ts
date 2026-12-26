@@ -294,19 +294,22 @@ export async function pushLayout(
 }
 
 /**
- * Read the last-saved layout from the plugin's data dir. Returns null
- * if nothing has been saved yet (HTTP 404).
+ * Read the last-saved layout from the plugin's data dir; `layout` is null
+ * if nothing has been saved yet (HTTP 404). `pending`: the plugin was
+ * still storing a save when it read the copy, which that save may yet
+ * replace (or create, when there is none).
  */
 export async function loadSavedLayout(
   signal?: AbortSignal
-): Promise<Layout | null> {
+): Promise<{ layout: Layout | null; pending: boolean }> {
   const r = await fetch(
     `${PLUGIN_BASE}/layout`,
     signal ? { signal } : undefined
   )
-  if (r.status === 404) return null
+  const pending = r.headers.get('X-Layout-Pending') === '1'
+  if (r.status === 404) return { layout: null, pending }
   if (!r.ok) throw new Error(`load layout: HTTP ${r.status}`)
-  return (await r.json()) as Layout
+  return { layout: (await r.json()) as Layout, pending }
 }
 
 /** Persist a layout to the plugin's data dir (atomic write). */
