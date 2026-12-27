@@ -787,11 +787,15 @@ function convert(
       const given = String(cfg.dateFormat ?? 'dd/MM/yyyy HH:mm:ss')
       // Angular's named formats, as KIP passes them, in its default locale;
       // quoted text is no pattern
-      const fmt = (own(ANGULAR_FORMATS, given) ?? given).replace(/'[^']*'/g, '')
-      const date = /[dMyE]/.test(fmt)
-      const time = /[Hhm]/.test(fmt)
+      const fmt = (own(ANGULAR_FORMATS, given) ?? given).replace(
+        /'(?:[^']|'')*'/g,
+        ' '
+      )
+      // every field of a day: era, year, quarter, month, week, day, weekday
+      const date = /[GyYQqMLwWdDEc]/.test(fmt)
+      const time = /[HhKkm]/.test(fmt)
       const seconds = /s/.test(fmt)
-      if (/[ha]/.test(fmt)) notes.push('12-hour time shown as 24-hour')
+      if (/[hKa]/.test(fmt)) notes.push('12-hour time shown as 24-hour')
       if (date && !/^\W*y+\W+M+\W+d+\b/.test(fmt.trim()))
         notes.push('date shown as year-month-day')
       if (date && time && seconds) notes.push('seconds not shown with a date')

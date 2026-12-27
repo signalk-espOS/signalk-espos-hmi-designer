@@ -640,7 +640,13 @@ describe('importKip', () => {
         node('widget-datetime', {
           displayName: 'Log',
           paths: { gaugePath: { path: 'self.navigation.datetime' } },
-          dateFormat: "yyyy-MM-dd 'at' HH:mm:ss",
+          dateFormat: "yyyy-MM-dd'T'HH:mm:ss",
+          dateTimezone: 'UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'Weekday',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'cccc HH:mm',
           dateTimezone: 'UTC'
         }),
         node('widget-racer-timer', { displayName: 'TTS' })
@@ -659,6 +665,7 @@ describe('importKip', () => {
       { type: 'clock', label: 'Day', format: 'date', utc: true },
       { type: 'clock', label: 'Watch', format: 'hms', utc: true },
       { type: 'clock', label: 'Log', format: 'datetime', utc: true },
+      { type: 'clock', label: 'Weekday', format: 'datetime', utc: true },
       { type: 'timer', label: 'TTS', minutes: 5 }
     ])
     expect(widgets(r)[0]).not.toHaveProperty('bind')
@@ -679,6 +686,7 @@ describe('importKip', () => {
       ['Day', 'date shown as year-month-day'],
       ['Watch', '12-hour time shown as 24-hour'],
       ['Log', 'seconds not shown with a date'],
+      ['Weekday', 'date shown as year-month-day'],
       [
         'TTS',
         'counts down on the panel from 5 minutes, not from the start time the server holds'
