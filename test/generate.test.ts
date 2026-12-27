@@ -129,6 +129,25 @@ describe('generateScreens', () => {
     expect(toggles[0]?.label).toBe('Anchor light')
   })
 
+  it('offers the switches of NMEA 2000 banks in their order', () => {
+    const bank = (n: string, displayName?: string): PathInfo =>
+      p(`electrical.switches.bank.${n}.state`, {
+        writable: true,
+        ...(displayName ? { displayName } : {})
+      })
+    const { screens } = generateScreens(
+      [bank('10.1'), bank('6.1'), bank('6.10'), bank('6.2', 'Deck light')],
+      opts
+    )
+    expect(screens.map((s) => s.title)).toEqual(['Switches'])
+    expect(all(screens).map((w) => [w.bind, w.label])).toEqual([
+      ['electrical.switches.bank.6.1.state', 'Bank 6 1'],
+      ['electrical.switches.bank.6.2.state', 'Deck light'],
+      ['electrical.switches.bank.6.10.state', 'Bank 6 10'],
+      ['electrical.switches.bank.10.1.state', 'Bank 10 1']
+    ])
+  })
+
   it('shows SI readings in boat units without meta', () => {
     const ws = all(generateScreens(BOAT, opts).screens)
     const d = (b: string) => ws.find((w) => w.bind === b)?.display
