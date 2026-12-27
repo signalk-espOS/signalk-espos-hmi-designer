@@ -625,6 +625,24 @@ describe('importKip', () => {
             gaugePath: { path: 'self.environment.sunlight.times.sunrise' }
           }
         }),
+        node('widget-datetime', {
+          displayName: 'Day',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'shortDate',
+          dateTimezone: 'UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'Watch',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'mediumTime',
+          dateTimezone: 'Etc/UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'Log',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: "yyyy-MM-dd 'at' HH:mm:ss",
+          dateTimezone: 'UTC'
+        }),
         node('widget-racer-timer', { displayName: 'TTS' })
       ]),
       opts
@@ -638,6 +656,9 @@ describe('importKip', () => {
       },
       { type: 'clock', label: 'UTC', format: 'hm', utc: true },
       { type: 'clock', format: 'datetime' },
+      { type: 'clock', label: 'Day', format: 'date', utc: true },
+      { type: 'clock', label: 'Watch', format: 'hms', utc: true },
+      { type: 'clock', label: 'Log', format: 'datetime', utc: true },
       { type: 'timer', label: 'TTS', minutes: 5 }
     ])
     expect(widgets(r)[0]).not.toHaveProperty('bind')
@@ -647,10 +668,21 @@ describe('importKip', () => {
       'its latitude and longitude are no position of this vessel',
       'it shows the time self.environment.sunlight.times.sunrise names, a clock here only its own'
     ])
-    expect(r.partial.map((k) => k.reason)).toEqual([
-      '12-hour time not taken over',
-      'time zone "Europe/Berlin" not taken over: the panel shows its own',
-      'counts down on the panel from 5 minutes, not from the start time the server holds'
+    expect(r.partial.map((k) => [k.widget, k.reason])).toEqual([
+      ['a position', 'longitude shown as dms, like the latitude'],
+      ['a date and time', '12-hour time shown as 24-hour'],
+      ['a date and time', 'date shown as year-month-day'],
+      [
+        'a date and time',
+        'time zone "Europe/Berlin" not taken over: the panel shows its own'
+      ],
+      ['Day', 'date shown as year-month-day'],
+      ['Watch', '12-hour time shown as 24-hour'],
+      ['Log', 'seconds not shown with a date'],
+      [
+        'TTS',
+        'counts down on the panel from 5 minutes, not from the start time the server holds'
+      ]
     ])
   })
 

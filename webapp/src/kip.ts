@@ -321,6 +321,22 @@ const WIND_PATHS: ReadonlyArray<readonly [string, string]> = [
   ['trueWindSpeed', 'environment.wind.speedTrue']
 ]
 
+/** Angular's named date formats in the en-US locale KIP ships with. */
+const ANGULAR_FORMATS: Record<string, string> = {
+  short: 'M/d/yy, h:mm a',
+  medium: 'MMM d, y, h:mm:ss a',
+  long: 'MMMM d, y, h:mm:ss a z',
+  full: 'EEEE, MMMM d, y, h:mm:ss a zzzz',
+  shortDate: 'M/d/yy',
+  mediumDate: 'MMM d, y',
+  longDate: 'MMMM d, y',
+  fullDate: 'EEEE, MMMM d, y',
+  shortTime: 'h:mm a',
+  mediumTime: 'h:mm:ss a',
+  longTime: 'h:mm:ss a z',
+  fullTime: 'h:mm:ss a zzzz'
+}
+
 /** The positions a position widget binds. */
 const POSITION_PATHS = [
   'navigation.position',
@@ -740,12 +756,19 @@ function convert(
       if (lat !== lon)
         return none('its latitude and longitude come from two positions')
       if (!can('position')) return none('the display has no position')
-      const unit = String(slot('latPath')?.convertUnitTo ?? '')
+      const formatOf = (k: string): 'dms' | 'dm' | 'dd' => {
+        const unit = String(slot(k)?.convertUnitTo ?? '')
+        return /Sec$/.test(unit) ? 'dms' : /Min$/.test(unit) ? 'dm' : 'dd'
+      }
+      // a panel shows both fields in one format
+      const format = formatOf('latPath')
+      if (formatOf('longPath') !== format)
+        notes.push(`longitude shown as ${format}, like the latitude`)
       return one({
         type: 'position',
         label: name || 'Position',
         ...(lat === 'navigation.position' ? {} : { bind: lat }),
-        format: /Sec$/.test(unit) ? 'dms' : /Min$/.test(unit) ? 'dm' : 'dd',
+        format,
         ...tint
       })
     }
@@ -761,10 +784,17 @@ function convert(
       )
         return none(`it shows the time ${raw} names, a clock here only its own`)
       if (!can('clock')) return none('the display has no clock')
-      const fmt = String(cfg.dateFormat ?? 'dd/MM/yyyy HH:mm:ss')
-      const date = /[dMy]/.test(fmt)
+      const given = String(cfg.dateFormat ?? 'dd/MM/yyyy HH:mm:ss')
+      // Angular's named formats, as KIP passes them, in its default locale;
+      // quoted text is no pattern
+      const fmt = (own(ANGULAR_FORMATS, given) ?? given).replace(/'[^']*'/g, '')
+      const date = /[dMyE]/.test(fmt)
       const time = /[Hhm]/.test(fmt)
-      if (/[ha]/.test(fmt)) notes.push('12-hour time not taken over')
+      const seconds = /s/.test(fmt)
+      if (/[ha]/.test(fmt)) notes.push('12-hour time shown as 24-hour')
+      if (date && !/^\W*y+\W+M+\W+d+\b/.test(fmt.trim()))
+        notes.push('date shown as year-month-day')
+      if (date && time && seconds) notes.push('seconds not shown with a date')
       const zone = String(cfg.dateTimezone ?? '')
       const utc = /^(?:Etc\/)?(?:UTC|GMT|Zulu|UCT)$/i.test(zone)
       if (zone !== '' && !utc)
@@ -775,13 +805,7 @@ function convert(
         type: 'clock',
         label: name,
         format:
-          date && time
-            ? 'datetime'
-            : date
-              ? 'date'
-              : /s/.test(fmt)
-                ? 'hms'
-                : 'hm',
+          date && time ? 'datetime' : date ? 'date' : seconds ? 'hms' : 'hm',
         ...(utc ? { utc: true } : {}),
         ...tint
       })
