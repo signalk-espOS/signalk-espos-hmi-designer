@@ -661,6 +661,12 @@ describe('importKip', () => {
           dateFormat: 'yyyy-MM-dd',
           dateTimezone: 'UTC'
         }),
+        node('widget-datetime', {
+          displayName: 'Month',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'yyyy-MMM-dd',
+          dateTimezone: 'UTC'
+        }),
         node('widget-position', {
           displayName: 'SKip',
           paths: { positionPath: { path: 'self.navigation.position' } }
@@ -688,6 +694,7 @@ describe('importKip', () => {
       { type: 'clock', label: 'Weekday', format: 'datetime', utc: true },
       { type: 'clock', label: 'Date', format: 'date', utc: true },
       { type: 'clock', label: 'ISO', format: 'date', utc: true },
+      { type: 'clock', label: 'Month', format: 'date', utc: true },
       { type: 'position', label: 'SKip' },
       { type: 'timer', label: 'TTS', minutes: 5 }
     ])
@@ -712,6 +719,7 @@ describe('importKip', () => {
       ['Log', 'seconds not shown with a date'],
       ['Weekday', 'date shown as year-month-day'],
       ['Date', 'date shown as year-month-day'],
+      ['Month', 'date shown as year-month-day'],
       [
         'TTS',
         'counts down on the panel from 5 minutes, not from the start time the server holds'

@@ -812,11 +812,12 @@ function convert(
       const time = /[HhKkm]/.test(fmt)
       const seconds = /s/.test(fmt)
       if (/[hKa]/.test(fmt)) notes.push('12-hour time shown as 24-hour')
-      // the panel's date is year, month, day and nothing else
-      const fields = (fmt.match(/([GyYQqMLwWdDEc])\1*/g) ?? [])
-        .map((f) => f.charAt(0))
-        .join('')
-      if (date && fields !== 'yMd') notes.push('date shown as year-month-day')
+      // the panel's date reads 2026-12-23 and nothing else
+      const fields = fmt.match(/([GyYQqMLwWdDEc])\1*/g) ?? []
+      const iso =
+        fields.length === 3 &&
+        /(?:^|[^A-Za-z])(?:y|yyyy)-MM-dd(?![A-Za-z])/.test(fmt)
+      if (date && !iso) notes.push('date shown as year-month-day')
       if (date && time && seconds) notes.push('seconds not shown with a date')
       const zone = String(cfg.dateTimezone ?? '')
       const utc = /^(?:Etc\/)?(?:UTC|GMT|Zulu|UCT)$/i.test(zone)
