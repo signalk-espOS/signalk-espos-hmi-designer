@@ -490,7 +490,12 @@ function convert(
   }
   const scaled = (
     k: string
-  ): { display: DisplayConfig; min: number; max: number } | null => {
+  ): {
+    display: DisplayConfig
+    min: number
+    max: number
+    unsure: boolean
+  } | null => {
     const s = shown(k)
     const sc = isObj(cfg.displayScale) ? cfg.displayScale : {}
     // The scale as the file stored it, which may not be the unit shown.
@@ -508,9 +513,10 @@ function convert(
     const lo = bound(sc.lower)
     const hi = bound(sc.upper)
     if (lo === undefined || hi === undefined || !(hi > lo)) return null
-    if (si === undefined && (stored.a !== 1 || stored.b !== 0)) {
-      // read as KIP and SKip before 22 store it; SKip 22 and later keep it
-      // in SI, which a file with no version cannot tell
+    // read as KIP and SKip before 22 store it; SKip 22 and later keep it
+    // in SI, which a file with no version cannot tell
+    const unsure = si === undefined && (stored.a !== 1 || stored.b !== 0)
+    if (unsure) {
       const note = `range read in ${s.display.unit || 'its unit'}, as the file names no version: check it`
       if (!notes.includes(note)) notes.push(note)
     }
@@ -518,8 +524,8 @@ function convert(
     const r = (v: number): number => Number(v.toPrecision(6))
     // a range finer than that keeps its bounds as they are
     return r(hi) > r(lo)
-      ? { display: s.display, min: r(lo), max: r(hi) }
-      : { display: s.display, min: lo, max: hi }
+      ? { display: s.display, min: r(lo), max: r(hi), unsure }
+      : { display: s.display, min: lo, max: hi, unsure }
   }
 
   switch (sel) {
@@ -558,6 +564,12 @@ function convert(
             ? 'bar'
             : 'arc'
       const sc = scaled('gaugePath')
+      // a gauge with a doubtful range only reads wrong; a slider would
+      // command values its owner never set
+      if (kind === 'slider' && sc?.unsure)
+        return none(
+          'its range may be in SI or in its unit, as the file names no version'
+        )
       const label = name || labelOf(path)
       if (!can(kind) || !sc) {
         // a gauge with no scale reads as a plain number

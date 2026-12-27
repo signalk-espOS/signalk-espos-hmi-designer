@@ -195,6 +195,28 @@ describe('importKip', () => {
     expect(importKip(kip(12, [gauge]), opts).partial).toEqual([])
   })
 
+  it('leaves out a slider whose range a file with no version leaves open', () => {
+    const slider = node('widget-slider', {
+      displayName: 'Setpoint',
+      paths: {
+        gaugePath: {
+          path: 'self.environment.inside.temperature',
+          convertUnitTo: 'celsius'
+        }
+      },
+      displayScale: { lower: 15, upper: 25 }
+    })
+    const r = importKip([slider], opts)
+    expect(widgets(r)).toEqual([])
+    expect(r.skipped.map((k) => k.reason)).toEqual([
+      'its range may be in SI or in its unit, as the file names no version'
+    ])
+    expect(r.partial).toEqual([])
+    expect(widgets(importKip(kip(12, [slider]), opts))[0]).toMatchObject({
+      type: 'slider'
+    })
+  })
+
   it('names a gauge it draws as a value tile', () => {
     const gauge = node('widget-gauge-ng-radial', {
       displayName: 'Boost',
