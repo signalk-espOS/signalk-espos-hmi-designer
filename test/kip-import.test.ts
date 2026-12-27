@@ -16,7 +16,10 @@ const KINDS: ReadonlySet<WidgetKind> = new Set<WidgetKind>([
   'heel',
   'battery',
   'trend',
-  'chart'
+  'chart',
+  'position',
+  'clock',
+  'timer'
 ])
 
 const opts = { pageW: 1000, pageH: 480, kinds: KINDS }
@@ -573,6 +576,176 @@ describe('importKip', () => {
     ])
     expect(r.partial.map((p) => p.reason)).toEqual([
       'its dataset is not in the file: drew environment.water.temperature and its period as the chart names them, check them'
+    ])
+  })
+
+  it('takes over a position, a clock and a race timer', () => {
+    const pos = (lat: string, lon: string, unit = 'latitudeMin') =>
+      node('widget-position', {
+        displayName: '',
+        paths: {
+          latPath: { path: lat, convertUnitTo: unit },
+          longPath: { path: lon, convertUnitTo: 'longitudeMin' }
+        }
+      })
+    const r = importKip(
+      kip(12, [
+        pos(
+          'self.navigation.position.latitude',
+          'self.navigation.position.longitude'
+        ),
+        pos(
+          'self.navigation.courseGreatCircle.nextPoint.position.latitude',
+          'self.navigation.courseGreatCircle.nextPoint.position.longitude',
+          'latitudeSec'
+        ),
+        pos(
+          'self.navigation.position.latitude',
+          'self.navigation.courseGreatCircle.nextPoint.position.longitude'
+        ),
+        pos(
+          'self.environment.depth.belowKeel',
+          'self.navigation.position.longitude'
+        ),
+        node('widget-datetime', {
+          displayName: 'UTC',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'HH:mm',
+          dateTimezone: 'UTC'
+        }),
+        node('widget-datetime', {
+          displayName: '',
+          paths: { gaugePath: { path: null } },
+          dateFormat: 'dd/MM/yyyy hh:mm a',
+          dateTimezone: 'Europe/Berlin'
+        }),
+        node('widget-datetime', {
+          displayName: 'Sunrise',
+          paths: {
+            gaugePath: { path: 'self.environment.sunlight.times.sunrise' }
+          }
+        }),
+        node('widget-datetime', {
+          displayName: 'Day',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'shortDate',
+          dateTimezone: 'UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'Watch',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'mediumTime',
+          dateTimezone: 'Etc/UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'Log',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: "yyyy-MM-dd'T'HH:mm:ss",
+          dateTimezone: 'UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'Weekday',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'cccc HH:mm',
+          dateTimezone: 'UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'Date',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'yyyy-MM-dd EEEE',
+          dateTimezone: 'UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'ISO',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'yyyy-MM-dd',
+          dateTimezone: 'UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'Month',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'yyyy-MMM-dd',
+          dateTimezone: 'UTC'
+        }),
+        node('widget-position', {
+          displayName: 'SKip',
+          paths: { positionPath: { path: 'self.navigation.position' } }
+        }),
+        node('widget-position', {
+          displayName: 'Other',
+          paths: { positionPath: { path: 'self.navigation.attitude' } }
+        }),
+        node('widget-datetime', {
+          displayName: 'Zulu',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: "HH:mm 'UTC'",
+          dateTimezone: 'UTC'
+        }),
+        node('widget-racer-timer', { displayName: 'TTS' })
+      ]),
+      opts
+    )
+    expect(widgets(r)).toMatchObject([
+      { type: 'position', label: 'Position', format: 'dm' },
+      {
+        type: 'position',
+        bind: 'navigation.courseGreatCircle.nextPoint.position',
+        format: 'dms'
+      },
+      { type: 'clock', label: 'UTC', format: 'hm', utc: true },
+      { type: 'clock', format: 'datetime' },
+      { type: 'clock', label: 'Day', format: 'date', utc: true },
+      { type: 'clock', label: 'Watch', format: 'hms', utc: true },
+      { type: 'clock', label: 'Log', format: 'datetime', utc: true },
+      { type: 'clock', label: 'Weekday', format: 'datetime', utc: true },
+      { type: 'clock', label: 'Date', format: 'date', utc: true },
+      { type: 'clock', label: 'ISO', format: 'date', utc: true },
+      { type: 'clock', label: 'Month', format: 'date', utc: true },
+      { type: 'position', label: 'SKip' },
+      { type: 'clock', label: 'Zulu', format: 'hm', utc: true },
+      { type: 'timer', label: 'TTS', minutes: 5 }
+    ])
+    expect(widgets(r)[0]).not.toHaveProperty('bind')
+    expect(widgets(r)[3]).not.toHaveProperty('utc')
+    expect(r.skipped.map((k) => k.reason)).toEqual([
+      'its latitude and longitude come from two positions',
+      'its latitude and longitude are no position of this vessel',
+      'it shows the time self.environment.sunlight.times.sunrise names, a clock here only its own',
+      'its path is no position of this vessel'
+    ])
+    const own =
+      "runs on the panel's own clock, which the server's time only sets"
+    expect(r.partial.map((k) => [k.widget, k.reason])).toEqual([
+      ['a position', 'longitude shown as dms, like the latitude'],
+      ['UTC', own],
+      ['a date and time', own],
+      [
+        'a date and time',
+        '"dd/MM/yyyy hh:mm a" shown as 14:05 over 2026-12-23'
+      ],
+      [
+        'a date and time',
+        'time zone "Europe/Berlin" not taken over: the panel shows its own'
+      ],
+      ['Day', own],
+      ['Day', '"shortDate" shown as 2026-12-23'],
+      ['Watch', own],
+      ['Watch', '"mediumTime" shown as 14:05:09'],
+      ['Log', own],
+      ['Log', `"yyyy-MM-dd'T'HH:mm:ss" shown as 14:05 over 2026-12-23`],
+      ['Weekday', own],
+      ['Weekday', '"cccc HH:mm" shown as 14:05 over 2026-12-23'],
+      ['Date', own],
+      ['Date', '"yyyy-MM-dd EEEE" shown as 2026-12-23'],
+      ['ISO', own],
+      ['Month', own],
+      ['Month', '"yyyy-MMM-dd" shown as 2026-12-23'],
+      ['Zulu', own],
+      ['Zulu', `"HH:mm 'UTC'" shown as 14:05`],
+      [
+        'TTS',
+        'counts down on the panel from 5 minutes, not from the start time the server holds'
+      ]
     ])
   })
 

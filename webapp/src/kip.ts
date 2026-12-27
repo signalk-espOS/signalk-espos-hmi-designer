@@ -127,7 +127,7 @@ const KIP_NAMES: Record<string, string> = {
   'widget-racer-timer': 'a race timer',
   'widget-racetimer': 'a race timer',
   'widget-position': 'a position',
-  'widget-datetime': 'a clock',
+  'widget-datetime': 'a date and time',
   'widget-tutorial': 'the tutorial',
   'widget-login': 'a login'
 }
@@ -321,11 +321,36 @@ const WIND_PATHS: ReadonlyArray<readonly [string, string]> = [
   ['trueWindSpeed', 'environment.wind.speedTrue']
 ]
 
+/** Angular's named date formats in the en-US locale KIP ships with. */
+const ANGULAR_FORMATS: Record<string, string> = {
+  short: 'M/d/yy, h:mm a',
+  medium: 'MMM d, y, h:mm:ss a',
+  long: 'MMMM d, y, h:mm:ss a z',
+  full: 'EEEE, MMMM d, y, h:mm:ss a zzzz',
+  shortDate: 'M/d/yy',
+  mediumDate: 'MMM d, y',
+  longDate: 'MMMM d, y',
+  fullDate: 'EEEE, MMMM d, y',
+  shortTime: 'h:mm a',
+  mediumTime: 'h:mm:ss a',
+  longTime: 'h:mm:ss a z',
+  fullTime: 'h:mm:ss a zzzz'
+}
+
+/** The positions a position widget binds. */
+const POSITION_PATHS = [
+  'navigation.position',
+  'navigation.course.nextPoint.position',
+  'navigation.courseGreatCircle.nextPoint.position',
+  'navigation.courseRhumbline.nextPoint.position'
+]
+
 /** Signal K paths whose value is an object: a path below one names a
  *  field inside it, which a panel cannot subscribe to. */
 const OBJECT_PATHS = [
   'navigation.position',
   'navigation.attitude',
+  'navigation.course.nextPoint.position',
   'navigation.courseGreatCircle.nextPoint.position',
   'navigation.courseRhumbline.nextPoint.position',
   'environment.current'
@@ -711,6 +736,122 @@ function convert(
           notes.push('uses the v2 autopilot API, where KIP used v1')
       }
       return one({ type: 'autopilot', label: name || 'Autopilot' })
+    case 'widget-position': {
+      // KIP reads the two fields as numbers; a panel binds the object
+      const field = (k: string, f: string): string | null => {
+        const raw = slot(k)?.path
+        if (typeof raw !== 'string') return null
+        const m =
+          /^(?:vessels\.self\.|self\.)?(.+)\.(latitude|longitude)$/.exec(
+            raw.trim()
+          )
+        return m && m[2] === f && m[1] && POSITION_PATHS.includes(m[1])
+          ? m[1]
+          : null
+      }
+      const bindOf = (p: string): { bind?: string } =>
+        p === 'navigation.position' ? {} : { bind: p }
+      // SKip 15 and later name the object itself
+      const whole = slot('positionPath')
+      if (whole) {
+        const p = kipPath(whole.path)
+        if (!p || !POSITION_PATHS.includes(p))
+          return none('its path is no position of this vessel')
+        if (!can('position')) return none('the display has no position')
+        return one({
+          type: 'position',
+          label: name || 'Position',
+          ...bindOf(p),
+          ...tint
+        })
+      }
+      const lat = field('latPath', 'latitude')
+      const lon = field('longPath', 'longitude')
+      if (!lat || !lon)
+        return none('its latitude and longitude are no position of this vessel')
+      if (lat !== lon)
+        return none('its latitude and longitude come from two positions')
+      if (!can('position')) return none('the display has no position')
+      const formatOf = (k: string): 'dms' | 'dm' | 'dd' => {
+        const unit = String(slot(k)?.convertUnitTo ?? '')
+        return /Sec$/.test(unit) ? 'dms' : /Min$/.test(unit) ? 'dm' : 'dd'
+      }
+      // a panel shows both fields in one format
+      const format = formatOf('latPath')
+      if (formatOf('longPath') !== format)
+        notes.push(`longitude shown as ${format}, like the latitude`)
+      return one({
+        type: 'position',
+        label: name || 'Position',
+        ...bindOf(lat),
+        format,
+        ...tint
+      })
+    }
+    case 'widget-datetime': {
+      // a clock here shows the panel's own time, which is what KIP shows
+      // for the server's navigation.datetime; another time it cannot show
+      const raw = slot('gaugePath')?.path
+      const path = kipPath(raw)
+      if (
+        typeof raw === 'string' &&
+        raw !== '' &&
+        path !== 'navigation.datetime'
+      )
+        return none(`it shows the time ${raw} names, a clock here only its own`)
+      if (!can('clock')) return none('the display has no clock')
+      notes.push(
+        "runs on the panel's own clock, which the server's time only sets"
+      )
+      const given = String(cfg.dateFormat ?? 'dd/MM/yyyy HH:mm:ss')
+      // Angular's named formats, as KIP passes them, in its default locale;
+      // quoted text is no pattern
+      const pattern = own(ANGULAR_FORMATS, given) ?? given
+      const fmt = pattern.replace(/'(?:[^']|'')*'/g, ' ')
+      // every field of a day: era, year, quarter, month, week, day, weekday
+      const date = /[GyYQqMLwWdDEc]/.test(fmt)
+      const time = /[HhKkms]/.test(fmt)
+      const format =
+        date && time ? 'datetime' : date ? 'date' : /s/.test(fmt) ? 'hms' : 'hm'
+      // what the panel shows for each; any other pattern reads otherwise
+      const ymd = '(?:y|yyyy)-MM-dd'
+      const same: Record<typeof format, RegExp> = {
+        hm: /^HH:mm$/,
+        hms: /^HH:mm:ss$/,
+        date: new RegExp(`^${ymd}$`),
+        datetime: new RegExp(`^(?:${ymd}[ ,T]*HH:mm|HH:mm[ ,]*${ymd})$`)
+      }
+      const shownAs: Record<typeof format, string> = {
+        hm: '14:05',
+        hms: '14:05:09',
+        date: '2026-12-23',
+        datetime: '14:05 over 2026-12-23'
+      }
+      // quoted text is shown too, which the panel does not
+      if (!same[format].test(pattern.replace(/\s+/g, ' ').trim()))
+        notes.push(`"${given}" shown as ${shownAs[format]}`)
+      const zone = String(cfg.dateTimezone ?? '')
+      const utc = /^(?:Etc\/)?(?:UTC|GMT|Zulu|UCT)$/i.test(zone)
+      if (zone !== '' && !utc)
+        notes.push(
+          `time zone "${zone}" not taken over: the panel shows its own`
+        )
+      return one({
+        type: 'clock',
+        label: name,
+        format,
+        ...(utc ? { utc: true } : {}),
+        ...tint
+      })
+    }
+    case 'widget-racer-timer':
+    case 'widget-racetimer': {
+      if (!can('timer')) return none('the display has no timer')
+      notes.push(
+        'counts down on the panel from 5 minutes, not from the start time the server holds'
+      )
+      return one({ type: 'timer', label: name || 'Start', minutes: 5, ...tint })
+    }
     case 'widget-freeboardsk':
       if (!can('chart')) return none('the display has no chart')
       return one({ type: 'chart', label: name || 'Chart' })
