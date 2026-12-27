@@ -514,6 +514,7 @@ describe('importKip', () => {
               period: 1,
               timeScaleFormat: 'day'
             },
+            { uuid: 'ds4' },
             {
               uuid: 'ds3',
               path: 'vessels.urn:mrn:imo:mmsi:123.navigation.speedOverGround'
@@ -539,6 +540,10 @@ describe('importKip', () => {
               node('widget-data-chart', { datasetUUID: 'gone' }),
               node('widget-data-chart', { datasetUUID: 'ds2' }),
               node('widget-data-chart', {
+                datasetUUID: 'ds4',
+                datachartPath: 'self.environment.wind.speedTrue'
+              }),
+              node('widget-data-chart', {
                 datasetUUID: 'ds3',
                 datachartPath: 'self.environment.wind.speedTrue'
               }),
@@ -563,6 +568,7 @@ describe('importKip', () => {
     ])
     expect(r.skipped.map((s) => s.reason)).toEqual([
       'its dataset is not in the file',
+      'its dataset names no path',
       'its dataset reads vessels.urn:mrn:imo:mmsi:123.navigation.speedOverGround, no path of this vessel'
     ])
     expect(r.partial.map((p) => p.reason)).toEqual([
