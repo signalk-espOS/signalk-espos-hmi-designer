@@ -462,7 +462,7 @@ button.ghost:hover {
 .hmi-app {
   --bar-h: 56px;
   --rail-w: 72px;
-  --rail-open-w: 264px;
+  --rail-open-w: 288px;
   --sheet-w: 360px;
   --sheet-h: min(58vh, 640px);
   --ctl: max(var(--touch), 40px);
