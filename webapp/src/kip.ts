@@ -127,7 +127,7 @@ const KIP_NAMES: Record<string, string> = {
   'widget-racer-timer': 'a race timer',
   'widget-racetimer': 'a race timer',
   'widget-position': 'a position',
-  'widget-datetime': 'a clock',
+  'widget-datetime': 'a date and time',
   'widget-tutorial': 'the tutorial',
   'widget-login': 'a login'
 }
@@ -321,11 +321,20 @@ const WIND_PATHS: ReadonlyArray<readonly [string, string]> = [
   ['trueWindSpeed', 'environment.wind.speedTrue']
 ]
 
+/** The positions a position widget binds. */
+const POSITION_PATHS = [
+  'navigation.position',
+  'navigation.course.nextPoint.position',
+  'navigation.courseGreatCircle.nextPoint.position',
+  'navigation.courseRhumbline.nextPoint.position'
+]
+
 /** Signal K paths whose value is an object: a path below one names a
  *  field inside it, which a panel cannot subscribe to. */
 const OBJECT_PATHS = [
   'navigation.position',
   'navigation.attitude',
+  'navigation.course.nextPoint.position',
   'navigation.courseGreatCircle.nextPoint.position',
   'navigation.courseRhumbline.nextPoint.position',
   'environment.current'
@@ -711,6 +720,80 @@ function convert(
           notes.push('uses the v2 autopilot API, where KIP used v1')
       }
       return one({ type: 'autopilot', label: name || 'Autopilot' })
+    case 'widget-position': {
+      // KIP reads the two fields as numbers; a panel binds the object
+      const field = (k: string, f: string): string | null => {
+        const raw = slot(k)?.path
+        if (typeof raw !== 'string') return null
+        const m =
+          /^(?:vessels\.self\.|self\.)?(.+)\.(latitude|longitude)$/.exec(
+            raw.trim()
+          )
+        return m && m[2] === f && m[1] && POSITION_PATHS.includes(m[1])
+          ? m[1]
+          : null
+      }
+      const lat = field('latPath', 'latitude')
+      const lon = field('longPath', 'longitude')
+      if (!lat || !lon)
+        return none('its latitude and longitude are no position of this vessel')
+      if (lat !== lon)
+        return none('its latitude and longitude come from two positions')
+      if (!can('position')) return none('the display has no position')
+      const unit = String(slot('latPath')?.convertUnitTo ?? '')
+      return one({
+        type: 'position',
+        label: name || 'Position',
+        ...(lat === 'navigation.position' ? {} : { bind: lat }),
+        format: /Sec$/.test(unit) ? 'dms' : /Min$/.test(unit) ? 'dm' : 'dd',
+        ...tint
+      })
+    }
+    case 'widget-datetime': {
+      // a clock here shows the panel's own time, which is what KIP shows
+      // for the server's navigation.datetime; another time it cannot show
+      const raw = slot('gaugePath')?.path
+      const path = kipPath(raw)
+      if (
+        typeof raw === 'string' &&
+        raw !== '' &&
+        path !== 'navigation.datetime'
+      )
+        return none(`it shows the time ${raw} names, a clock here only its own`)
+      if (!can('clock')) return none('the display has no clock')
+      const fmt = String(cfg.dateFormat ?? 'dd/MM/yyyy HH:mm:ss')
+      const date = /[dMy]/.test(fmt)
+      const time = /[Hhm]/.test(fmt)
+      if (/[ha]/.test(fmt)) notes.push('12-hour time not taken over')
+      const zone = String(cfg.dateTimezone ?? '')
+      const utc = /^(?:Etc\/)?(?:UTC|GMT|Zulu|UCT)$/i.test(zone)
+      if (zone !== '' && !utc)
+        notes.push(
+          `time zone "${zone}" not taken over: the panel shows its own`
+        )
+      return one({
+        type: 'clock',
+        label: name,
+        format:
+          date && time
+            ? 'datetime'
+            : date
+              ? 'date'
+              : /s/.test(fmt)
+                ? 'hms'
+                : 'hm',
+        ...(utc ? { utc: true } : {}),
+        ...tint
+      })
+    }
+    case 'widget-racer-timer':
+    case 'widget-racetimer': {
+      if (!can('timer')) return none('the display has no timer')
+      notes.push(
+        'counts down on the panel from 5 minutes, not from the start time the server holds'
+      )
+      return one({ type: 'timer', label: name || 'Start', minutes: 5, ...tint })
+    }
     case 'widget-freeboardsk':
       if (!can('chart')) return none('the display has no chart')
       return one({ type: 'chart', label: name || 'Chart' })
