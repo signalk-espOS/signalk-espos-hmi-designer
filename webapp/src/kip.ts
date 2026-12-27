@@ -711,7 +711,15 @@ function convert(
       // path and period may not be what KIP draws
       const unresolved =
         typeof cfg.datasetUUID === 'string' && cfg.datasetUUID !== '' && !ds
-      // KIP 11 moved a chart's settings into its dataset, which wins
+      // KIP 11 moved a chart's settings into its dataset, which wins; one
+      // the panel cannot bind is not traded for the chart's own path
+      if (
+        ds &&
+        typeof ds.path === 'string' &&
+        ds.path !== '' &&
+        !kipPath(ds.path)
+      )
+        return none(`its dataset reads ${ds.path}, no path of this vessel`)
       const path = kipPath(ds?.path) ?? kipPath(cfg.datachartPath)
       if (unresolved && path)
         notes.push(

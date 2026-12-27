@@ -493,6 +493,10 @@ describe('importKip', () => {
               timeScaleFormat: 'day'
             },
             {
+              uuid: 'ds3',
+              path: 'vessels.urn:mrn:imo:mmsi:123.navigation.speedOverGround'
+            },
+            {
               uuid: 'ds2',
               path: 'self.environment.depth.belowKeel',
               period: 60,
@@ -513,6 +517,10 @@ describe('importKip', () => {
               node('widget-data-chart', { datasetUUID: 'gone' }),
               node('widget-data-chart', { datasetUUID: 'ds2' }),
               node('widget-data-chart', {
+                datasetUUID: 'ds3',
+                datachartPath: 'self.environment.wind.speedTrue'
+              }),
+              node('widget-data-chart', {
                 datasetUUID: 'lost',
                 datachartPath: 'self.environment.water.temperature'
               })
@@ -531,7 +539,10 @@ describe('importKip', () => {
       { type: 'trend', bind: 'environment.depth.belowKeel', window_s: 1800 },
       { type: 'trend', bind: 'environment.water.temperature' }
     ])
-    expect(r.skipped[0]?.reason).toBe('its dataset is not in the file')
+    expect(r.skipped.map((s) => s.reason)).toEqual([
+      'its dataset is not in the file',
+      'its dataset reads vessels.urn:mrn:imo:mmsi:123.navigation.speedOverGround, no path of this vessel'
+    ])
     expect(r.partial.map((p) => p.reason)).toEqual([
       'its dataset is not in the file: drew environment.water.temperature and its period as the chart names them, check them'
     ])
