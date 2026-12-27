@@ -108,6 +108,18 @@ describe('generateScreens', () => {
     ).toMatchObject({ type: 'tank', label: 'Water 1' })
   })
 
+  it('names a tank type that is an Object method by its words', () => {
+    const ws = all(
+      generateScreens(
+        [p('tanks.constructor.0.currentLevel', { units: 'ratio' })],
+        opts
+      ).screens
+    )
+    expect(
+      ws.find((w) => w.bind === 'tanks.constructor.0.currentLevel')
+    ).toMatchObject({ label: 'Constructor' })
+  })
+
   it('offers only switches that take a PUT', () => {
     const ws = all(generateScreens(BOAT, opts).screens)
     const toggles = ws.filter((w) => w.type === 'toggle')

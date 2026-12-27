@@ -899,9 +899,9 @@ export function App(): React.JSX.Element {
   // a Save go ahead without asking and a Push save over it; this holds
   // whichever Load, import or edit took the canvas first.
   const savedCopy = useRef<SavedCopy>('reading')
-  // Saves stored from here: a Load sent before one says nothing about
-  // the copy the server now holds.
-  const savesStored = useRef(0)
+  // Each Save that stored and each Load that settled the saved copy: an
+  // answer to a Load sent before one says nothing about the copy now.
+  const copySettled = useRef(0)
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -1999,7 +1999,7 @@ export function App(): React.JSX.Element {
     const doc = layoutDocRef.current
     try {
       await saveLayout(doc)
-      savesStored.current++
+      copySettled.current++
       savedCopy.current = 'known'
       // an import, a generation or an edit while the save ran is not in it
       setFileMsg(
@@ -2028,12 +2028,15 @@ export function App(): React.JSX.Element {
       if (claim.newest()) setFileMsg(msg)
       claim.none(msg)
     }
-    const stored = savesStored.current
-    const current = (): boolean => savesStored.current === stored
+    const settled = copySettled.current
+    const current = (): boolean => copySettled.current === settled
     try {
       const saved = await loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
       if (!saved) {
-        if (claim.newest() && current()) savedCopy.current = 'known'
+        if (claim.newest() && current()) {
+          copySettled.current++
+          savedCopy.current = 'known'
+        }
         nothing('no saved layout on server')
         return
       }
@@ -2046,6 +2049,7 @@ export function App(): React.JSX.Element {
         // an import or a generation
         if (edited()) return 'load: dropped, the layout changed meanwhile'
         adoptLayoutRef.current?.(saved)
+        copySettled.current++
         savedCopy.current = 'known'
         setFileMsg(`${before}loaded from SK server`)
         return undefined
@@ -2411,7 +2415,7 @@ export function App(): React.JSX.Element {
       } else if (r.ok) {
         try {
           await saveLayout(layoutDoc)
-          savesStored.current++
+          copySettled.current++
           savedCopy.current = 'known'
         } catch (e) {
           setFileMsg(

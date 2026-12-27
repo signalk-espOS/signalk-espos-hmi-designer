@@ -303,7 +303,10 @@ const FLUID_NAMES: Record<string, string> = {
 }
 
 function tankLabel(type: string | undefined, id: string | undefined): string {
-  const name = FLUID_NAMES[type ?? ''] ?? words(type)
+  const key = type ?? ''
+  const name = Object.prototype.hasOwnProperty.call(FLUID_NAMES, key)
+    ? (FLUID_NAMES[key] ?? words(type))
+    : words(type)
   // tanks.fuel.0 is "Fuel"; a second tank is "Fuel 1"; a named one keeps it
   if (id === undefined || id === '0') return name
   return /^\d+$/.test(id) ? `${name} ${id}` : `${name} ${words(id)}`
