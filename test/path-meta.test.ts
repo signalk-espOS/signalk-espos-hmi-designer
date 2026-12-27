@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { fetchPathMeta } from '../webapp/src/api'
+import {
+  fetchPathMeta,
+  fetchPathMetaOrFail,
+  readPathMeta
+} from '../webapp/src/api'
 
 describe('fetchPathMeta', () => {
   afterEach(() => {
@@ -35,5 +39,47 @@ describe('fetchPathMeta', () => {
     expect(fetchSpy).toHaveBeenCalledWith(
       '/signalk/v1/api/vessels/self/environment/depth/belowTransducer/meta'
     )
+  })
+})
+
+describe('readPathMeta', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('takes what Signal K sends', () => {
+    const m = {
+      description: 'Speed',
+      units: 'm/s',
+      zones: [],
+      displayUnits: { formula: 'value * 1.94384', symbol: 'kn' }
+    }
+    expect(readPathMeta(m)).toEqual(m)
+    expect(readPathMeta({})).toEqual({})
+  })
+
+  it('refuses fields the designer would fail on later', () => {
+    expect(() => readPathMeta(null)).toThrow()
+    expect(() => readPathMeta([])).toThrow()
+    expect(() => readPathMeta({ displayUnits: { formula: 17 } })).toThrow(
+      'displayUnits.formula'
+    )
+    expect(() => readPathMeta({ displayUnits: 'kn' })).toThrow()
+    expect(() => readPathMeta({ zones: {} })).toThrow()
+    expect(() => readPathMeta({ description: 3 })).toThrow()
+  })
+
+  it('makes fetchPathMetaOrFail fail on such a reply', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ displayUnits: { formula: 17 } })
+      })
+    )
+    await expect(
+      fetchPathMetaOrFail('navigation.speedOverGround')
+    ).rejects.toThrow()
   })
 })

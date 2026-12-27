@@ -1,5 +1,11 @@
 import React, { useRef } from 'react'
-import { colorForZoneState, isNestedBind, type MetaZone } from './api'
+import {
+  colorForZoneState,
+  isNestedBind,
+  withDisplay,
+  withUnit,
+  type MetaZone
+} from './api'
 import { NumberField, OptionalNumberField } from './NumberField'
 import { PathPicker } from './PathPicker'
 import type { PathInfo } from './pathSearch'
@@ -1063,10 +1069,14 @@ export function WidgetSheet(props: {
                     value={selected.display?.unit ?? ''}
                     onChange={(e) =>
                       updateWidget(selected.id, {
-                        display: {
-                          ...(selected.display ?? {}),
-                          unit: e.target.value
-                        }
+                        display: withUnit(
+                          selected.display,
+                          e.target.value,
+                          // a tank's capacity path is in m³, drawn in litres
+                          selected.type === 'tank' && selected.capacity_bind
+                            ? 1000
+                            : 1
+                        )
                       })
                     }
                   />
@@ -1077,7 +1087,7 @@ export function WidgetSheet(props: {
                     value={selected.display?.scale ?? 1}
                     onChange={(n) =>
                       updateWidget(selected.id, {
-                        display: { ...(selected.display ?? {}), scale: n }
+                        display: withDisplay(selected.display, { scale: n })
                       })
                     }
                   />
@@ -1088,7 +1098,13 @@ export function WidgetSheet(props: {
                     value={selected.display?.offset ?? 0}
                     onChange={(n) =>
                       updateWidget(selected.id, {
-                        display: { ...(selected.display ?? {}), offset: n }
+                        display: withDisplay(
+                          selected.display,
+                          { offset: n },
+                          selected.type === 'tank' && selected.capacity_bind
+                            ? 1000
+                            : 1
+                        )
                       })
                     }
                   />
@@ -1100,10 +1116,9 @@ export function WidgetSheet(props: {
                     value={selected.display?.decimals ?? 1}
                     onChange={(e) =>
                       updateWidget(selected.id, {
-                        display: {
-                          ...(selected.display ?? {}),
+                        display: withDisplay(selected.display, {
                           decimals: Number(e.target.value)
-                        }
+                        })
                       })
                     }
                   />
@@ -1531,10 +1546,11 @@ export function WidgetSheet(props: {
                     value={selected.display?.unit ?? 'kn'}
                     onChange={(e) =>
                       updateWidget(selected.id, {
-                        display: {
-                          ...(selected.display ?? {}),
-                          unit: e.target.value
-                        }
+                        display: withUnit(
+                          selected.display,
+                          e.target.value,
+                          KNOTS_PER_MS
+                        )
                       })
                     }
                   />
@@ -1545,7 +1561,7 @@ export function WidgetSheet(props: {
                     value={selected.display?.scale ?? KNOTS_PER_MS}
                     onChange={(n) =>
                       updateWidget(selected.id, {
-                        display: { ...(selected.display ?? {}), scale: n }
+                        display: withDisplay(selected.display, { scale: n })
                       })
                     }
                   />
@@ -1563,7 +1579,7 @@ export function WidgetSheet(props: {
                       const n = e.target.valueAsNumber
                       if (!Number.isInteger(n) || n < 0 || n > 3) return
                       updateWidget(selected.id, {
-                        display: { ...(selected.display ?? {}), decimals: n }
+                        display: withDisplay(selected.display, { decimals: n })
                       })
                     }}
                   />
@@ -1584,10 +1600,9 @@ export function WidgetSheet(props: {
                   onChange={(e) => {
                     const v = Number(e.target.value)
                     updateWidget(selected.id, {
-                      display: {
-                        ...(selected.display ?? {}),
+                      display: withDisplay(selected.display, {
                         font_size: v > 0 ? v : undefined
-                      }
+                      })
                     })
                   }}
                   title="LVGL renders fixed bitmap fonts; firmware snaps to the closest compiled size at or below this value."
@@ -1652,10 +1667,10 @@ export function WidgetSheet(props: {
                         value={selected.display2?.unit ?? ''}
                         onChange={(e) =>
                           updateWidget(selected.id, {
-                            display2: {
-                              ...(selected.display2 ?? {}),
-                              unit: e.target.value
-                            }
+                            display2: withUnit(
+                              selected.display2,
+                              e.target.value
+                            )
                           })
                         }
                       />
@@ -1671,10 +1686,9 @@ export function WidgetSheet(props: {
                           min={k === 'decimals' ? 0 : undefined}
                           onChange={(v) =>
                             updateWidget(selected.id, {
-                              display2: {
-                                ...(selected.display2 ?? {}),
+                              display2: withDisplay(selected.display2, {
                                 [k]: k === 'decimals' ? Math.round(v) : v
-                              }
+                              })
                             })
                           }
                         />

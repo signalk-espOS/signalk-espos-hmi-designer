@@ -127,8 +127,9 @@ For widgets that bind **multiple** SK paths (`bargroup`, `list`):
   in lockstep with firmware `color_for_state` in `zone_registry.cpp`.
 - `fetchPathMeta(path)` returns `{description, units, zones,
   displayUnits}`. `deriveDisplayDefaults(meta)` parses the
-  `displayUnits.formula` (`value`, `value - N`, `value + N`, `value *
-  N`, `value / N`) into `{unit, scale, offset, decimals}`. Use it to
+  `displayUnits.formula`, a linear expression in `value` such as
+  `(value - 273.15) * 1.8 + 32`, into `{unit, scale, offset,
+  decimals}`, and returns null for one a panel cannot draw. Use it to
   prefill the inspector when the user picks a path.
 - A label widget bound to a SK path shows the formatted live value by
   default, matching firmware behaviour. Set `show_description` to
