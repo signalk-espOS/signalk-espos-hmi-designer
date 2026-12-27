@@ -707,8 +707,17 @@ function convert(
         typeof cfg.datasetUUID === 'string'
           ? datasets.get(cfg.datasetUUID)
           : undefined
+      // a file of dashboards alone holds no datasets: the chart's own
+      // path and period may not be what KIP draws
+      const unresolved =
+        typeof cfg.datasetUUID === 'string' && cfg.datasetUUID !== '' && !ds
       // KIP 11 moved a chart's settings into its dataset, which wins
       const path = kipPath(ds?.path) ?? kipPath(cfg.datachartPath)
+      if (unresolved && path)
+        notes.push(
+          `its dataset is not in the file: drew ${path} and its period as the chart names them, check them`
+        )
+      if (unresolved && !path) return none('its dataset is not in the file')
       const dsSource = ds?.pathSource
       if (
         typeof dsSource === 'string' &&

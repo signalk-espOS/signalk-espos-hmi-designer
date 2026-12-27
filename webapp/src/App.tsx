@@ -899,9 +899,17 @@ export function App(): React.JSX.Element {
   // a Save go ahead without asking and a Push save over it; this holds
   // whichever Load, import or edit took the canvas first.
   const savedCopy = useRef<SavedCopy>('reading')
-  // Each Save that stored and each Load that settled the saved copy: an
-  // answer to a Load sent before one says nothing about the copy now.
+  // Each Save that stored and each Load that settled the saved copy: a
+  // Load sent before one cannot tell that none is saved now.
   const copySettled = useRef(0)
+  // The saved copy as last shown or stored here: a Load that returns
+  // another one, even one overtaken by a newer Load, leaves Save asking.
+  const knownCopy = useRef<string | null>(null)
+  const settleCopy = (copy: string | null): void => {
+    knownCopy.current = copy
+    copySettled.current++
+    savedCopy.current = 'known'
+  }
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -935,7 +943,7 @@ export function App(): React.JSX.Element {
             return 'the saved layout was not restored, as the canvas was edited first; Load brings it back'
           }
           adoptLayoutRef.current?.(saved)
-          savedCopy.current = 'known'
+          settleCopy(JSON.stringify(saved))
           // quiet unless a Load or import that stepped aside said something
           if (note) setFileMsg(`${note}restored the saved layout`)
           return undefined
@@ -1999,8 +2007,7 @@ export function App(): React.JSX.Element {
     const doc = layoutDocRef.current
     try {
       await saveLayout(doc)
-      copySettled.current++
-      savedCopy.current = 'known'
+      settleCopy(JSON.stringify(doc))
       // an import, a generation or an edit while the save ran is not in it
       setFileMsg(
         layoutDocRef.current === doc
@@ -2033,24 +2040,24 @@ export function App(): React.JSX.Element {
     try {
       const saved = await loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
       if (!saved) {
-        if (claim.newest() && current()) {
-          copySettled.current++
-          savedCopy.current = 'known'
-        }
+        if (claim.newest() && current()) settleCopy(null)
         nothing('no saved layout on server')
         return
       }
       // the server holds a copy this canvas has not shown until it lands:
-      // an edit or a newer import that keeps the canvas leaves Save asking
-      if (current()) savedCopy.current = 'unseen'
+      // an edit or a newer import that keeps the canvas leaves Save asking.
+      // An answer that differs asks even if a newer Load or Save overtook
+      // it: without an order from the server, asking once is the safe side
+      if (JSON.stringify(saved) !== knownCopy.current) {
+        savedCopy.current = 'unseen'
+      }
       checkLayout(saved)
       claim.land((before) => {
         // an edit made while the server answered wins, as it does over
         // an import or a generation
         if (edited()) return 'load: dropped, the layout changed meanwhile'
         adoptLayoutRef.current?.(saved)
-        copySettled.current++
-        savedCopy.current = 'known'
+        settleCopy(JSON.stringify(saved))
         setFileMsg(`${before}loaded from SK server`)
         return undefined
       })
@@ -2415,8 +2422,7 @@ export function App(): React.JSX.Element {
       } else if (r.ok) {
         try {
           await saveLayout(layoutDoc)
-          copySettled.current++
-          savedCopy.current = 'known'
+          settleCopy(JSON.stringify(layoutDoc))
         } catch (e) {
           setFileMsg(
             `pushed; saving on the SK server failed: ${e instanceof Error ? e.message : String(e)}`

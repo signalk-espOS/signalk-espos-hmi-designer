@@ -511,7 +511,11 @@ describe('importKip', () => {
                 timeScale: 'minute'
               }),
               node('widget-data-chart', { datasetUUID: 'gone' }),
-              node('widget-data-chart', { datasetUUID: 'ds2' })
+              node('widget-data-chart', { datasetUUID: 'ds2' }),
+              node('widget-data-chart', {
+                datasetUUID: 'lost',
+                datachartPath: 'self.environment.water.temperature'
+              })
             ]
           }
         ]
@@ -524,9 +528,13 @@ describe('importKip', () => {
         bind: 'environment.wind.speedApparent',
         window_s: 86400
       },
-      { type: 'trend', bind: 'environment.depth.belowKeel', window_s: 1800 }
+      { type: 'trend', bind: 'environment.depth.belowKeel', window_s: 1800 },
+      { type: 'trend', bind: 'environment.water.temperature' }
     ])
-    expect(r.skipped[0]?.reason).toBe('no path set')
+    expect(r.skipped[0]?.reason).toBe('its dataset is not in the file')
+    expect(r.partial.map((p) => p.reason)).toEqual([
+      'its dataset is not in the file: drew environment.water.temperature and its period as the chart names them, check them'
+    ])
   })
 
   it('leaves out kinds the display lacks', () => {
