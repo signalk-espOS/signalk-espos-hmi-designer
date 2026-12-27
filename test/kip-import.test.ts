@@ -708,18 +708,20 @@ describe('importKip', () => {
     ])
     expect(r.partial.map((k) => [k.widget, k.reason])).toEqual([
       ['a position', 'longitude shown as dms, like the latitude'],
-      ['a date and time', '12-hour time shown as 24-hour'],
-      ['a date and time', 'date shown as year-month-day'],
+      [
+        'a date and time',
+        '"dd/MM/yyyy hh:mm a" shown as 14:05 over 2026-12-23'
+      ],
       [
         'a date and time',
         'time zone "Europe/Berlin" not taken over: the panel shows its own'
       ],
-      ['Day', 'date shown as year-month-day'],
-      ['Watch', '12-hour time shown as 24-hour'],
-      ['Log', 'seconds not shown with a date'],
-      ['Weekday', 'date shown as year-month-day'],
-      ['Date', 'date shown as year-month-day'],
-      ['Month', 'date shown as year-month-day'],
+      ['Day', '"shortDate" shown as 2026-12-23'],
+      ['Watch', '"mediumTime" shown as 14:05:09'],
+      ['Log', `"yyyy-MM-dd'T'HH:mm:ss" shown as 14:05 over 2026-12-23`],
+      ['Weekday', '"cccc HH:mm" shown as 14:05 over 2026-12-23'],
+      ['Date', '"yyyy-MM-dd EEEE" shown as 2026-12-23'],
+      ['Month', '"yyyy-MMM-dd" shown as 2026-12-23'],
       [
         'TTS',
         'counts down on the panel from 5 minutes, not from the start time the server holds'

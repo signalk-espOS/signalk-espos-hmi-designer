@@ -809,16 +809,25 @@ function convert(
       )
       // every field of a day: era, year, quarter, month, week, day, weekday
       const date = /[GyYQqMLwWdDEc]/.test(fmt)
-      const time = /[HhKkm]/.test(fmt)
-      const seconds = /s/.test(fmt)
-      if (/[hKa]/.test(fmt)) notes.push('12-hour time shown as 24-hour')
-      // the panel's date reads 2026-12-23 and nothing else
-      const fields = fmt.match(/([GyYQqMLwWdDEc])\1*/g) ?? []
-      const iso =
-        fields.length === 3 &&
-        /(?:^|[^A-Za-z])(?:y|yyyy)-MM-dd(?![A-Za-z])/.test(fmt)
-      if (date && !iso) notes.push('date shown as year-month-day')
-      if (date && time && seconds) notes.push('seconds not shown with a date')
+      const time = /[HhKkms]/.test(fmt)
+      const format =
+        date && time ? 'datetime' : date ? 'date' : /s/.test(fmt) ? 'hms' : 'hm'
+      // what the panel shows for each; any other pattern reads otherwise
+      const ymd = '(?:y|yyyy)-MM-dd'
+      const same: Record<typeof format, RegExp> = {
+        hm: /^HH:mm$/,
+        hms: /^HH:mm:ss$/,
+        date: new RegExp(`^${ymd}$`),
+        datetime: new RegExp(`^(?:${ymd}[ ,T]*HH:mm|HH:mm[ ,]*${ymd})$`)
+      }
+      const shownAs: Record<typeof format, string> = {
+        hm: '14:05',
+        hms: '14:05:09',
+        date: '2026-12-23',
+        datetime: '14:05 over 2026-12-23'
+      }
+      if (!same[format].test(fmt.replace(/\s+/g, ' ').trim()))
+        notes.push(`"${given}" shown as ${shownAs[format]}`)
       const zone = String(cfg.dateTimezone ?? '')
       const utc = /^(?:Etc\/)?(?:UTC|GMT|Zulu|UCT)$/i.test(zone)
       if (zone !== '' && !utc)
@@ -828,8 +837,7 @@ function convert(
       return one({
         type: 'clock',
         label: name,
-        format:
-          date && time ? 'datetime' : date ? 'date' : seconds ? 'hms' : 'hm',
+        format,
         ...(utc ? { utc: true } : {}),
         ...tint
       })
