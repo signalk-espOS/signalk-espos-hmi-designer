@@ -800,6 +800,9 @@ function convert(
       )
         return none(`it shows the time ${raw} names, a clock here only its own`)
       if (!can('clock')) return none('the display has no clock')
+      notes.push(
+        "runs on the panel's own clock, which the server's time only sets"
+      )
       const given = String(cfg.dateFormat ?? 'dd/MM/yyyy HH:mm:ss')
       // Angular's named formats, as KIP passes them, in its default locale;
       // quoted text is no pattern

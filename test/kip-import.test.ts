@@ -713,8 +713,12 @@ describe('importKip', () => {
       'it shows the time self.environment.sunlight.times.sunrise names, a clock here only its own',
       'its path is no position of this vessel'
     ])
+    const own =
+      "runs on the panel's own clock, which the server's time only sets"
     expect(r.partial.map((k) => [k.widget, k.reason])).toEqual([
       ['a position', 'longitude shown as dms, like the latitude'],
+      ['UTC', own],
+      ['a date and time', own],
       [
         'a date and time',
         '"dd/MM/yyyy hh:mm a" shown as 14:05 over 2026-12-23'
@@ -723,12 +727,20 @@ describe('importKip', () => {
         'a date and time',
         'time zone "Europe/Berlin" not taken over: the panel shows its own'
       ],
+      ['Day', own],
       ['Day', '"shortDate" shown as 2026-12-23'],
+      ['Watch', own],
       ['Watch', '"mediumTime" shown as 14:05:09'],
+      ['Log', own],
       ['Log', `"yyyy-MM-dd'T'HH:mm:ss" shown as 14:05 over 2026-12-23`],
+      ['Weekday', own],
       ['Weekday', '"cccc HH:mm" shown as 14:05 over 2026-12-23'],
+      ['Date', own],
       ['Date', '"yyyy-MM-dd EEEE" shown as 2026-12-23'],
+      ['ISO', own],
+      ['Month', own],
       ['Month', '"yyyy-MMM-dd" shown as 2026-12-23'],
+      ['Zulu', own],
       ['Zulu', `"HH:mm 'UTC'" shown as 14:05`],
       [
         'TTS',
