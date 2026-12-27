@@ -675,6 +675,12 @@ describe('importKip', () => {
           displayName: 'Other',
           paths: { positionPath: { path: 'self.navigation.attitude' } }
         }),
+        node('widget-datetime', {
+          displayName: 'Zulu',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: "HH:mm 'UTC'",
+          dateTimezone: 'UTC'
+        }),
         node('widget-racer-timer', { displayName: 'TTS' })
       ]),
       opts
@@ -696,6 +702,7 @@ describe('importKip', () => {
       { type: 'clock', label: 'ISO', format: 'date', utc: true },
       { type: 'clock', label: 'Month', format: 'date', utc: true },
       { type: 'position', label: 'SKip' },
+      { type: 'clock', label: 'Zulu', format: 'hm', utc: true },
       { type: 'timer', label: 'TTS', minutes: 5 }
     ])
     expect(widgets(r)[0]).not.toHaveProperty('bind')
@@ -722,6 +729,7 @@ describe('importKip', () => {
       ['Weekday', '"cccc HH:mm" shown as 14:05 over 2026-12-23'],
       ['Date', '"yyyy-MM-dd EEEE" shown as 2026-12-23'],
       ['Month', '"yyyy-MMM-dd" shown as 2026-12-23'],
+      ['Zulu', `"HH:mm 'UTC'" shown as 14:05`],
       [
         'TTS',
         'counts down on the panel from 5 minutes, not from the start time the server holds'

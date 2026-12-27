@@ -803,10 +803,8 @@ function convert(
       const given = String(cfg.dateFormat ?? 'dd/MM/yyyy HH:mm:ss')
       // Angular's named formats, as KIP passes them, in its default locale;
       // quoted text is no pattern
-      const fmt = (own(ANGULAR_FORMATS, given) ?? given).replace(
-        /'(?:[^']|'')*'/g,
-        ' '
-      )
+      const pattern = own(ANGULAR_FORMATS, given) ?? given
+      const fmt = pattern.replace(/'(?:[^']|'')*'/g, ' ')
       // every field of a day: era, year, quarter, month, week, day, weekday
       const date = /[GyYQqMLwWdDEc]/.test(fmt)
       const time = /[HhKkms]/.test(fmt)
@@ -826,7 +824,8 @@ function convert(
         date: '2026-12-23',
         datetime: '14:05 over 2026-12-23'
       }
-      if (!same[format].test(fmt.replace(/\s+/g, ' ').trim()))
+      // quoted text is shown too, which the panel does not
+      if (!same[format].test(pattern.replace(/\s+/g, ' ').trim()))
         notes.push(`"${given}" shown as ${shownAs[format]}`)
       const zone = String(cfg.dateTimezone ?? '')
       const utc = /^(?:Etc\/)?(?:UTC|GMT|Zulu|UCT)$/i.test(zone)
