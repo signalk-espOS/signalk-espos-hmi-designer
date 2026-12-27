@@ -649,6 +649,26 @@ describe('importKip', () => {
           dateFormat: 'cccc HH:mm',
           dateTimezone: 'UTC'
         }),
+        node('widget-datetime', {
+          displayName: 'Date',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'yyyy-MM-dd EEEE',
+          dateTimezone: 'UTC'
+        }),
+        node('widget-datetime', {
+          displayName: 'ISO',
+          paths: { gaugePath: { path: 'self.navigation.datetime' } },
+          dateFormat: 'yyyy-MM-dd',
+          dateTimezone: 'UTC'
+        }),
+        node('widget-position', {
+          displayName: 'SKip',
+          paths: { positionPath: { path: 'self.navigation.position' } }
+        }),
+        node('widget-position', {
+          displayName: 'Other',
+          paths: { positionPath: { path: 'self.navigation.attitude' } }
+        }),
         node('widget-racer-timer', { displayName: 'TTS' })
       ]),
       opts
@@ -666,6 +686,9 @@ describe('importKip', () => {
       { type: 'clock', label: 'Watch', format: 'hms', utc: true },
       { type: 'clock', label: 'Log', format: 'datetime', utc: true },
       { type: 'clock', label: 'Weekday', format: 'datetime', utc: true },
+      { type: 'clock', label: 'Date', format: 'date', utc: true },
+      { type: 'clock', label: 'ISO', format: 'date', utc: true },
+      { type: 'position', label: 'SKip' },
       { type: 'timer', label: 'TTS', minutes: 5 }
     ])
     expect(widgets(r)[0]).not.toHaveProperty('bind')
@@ -673,7 +696,8 @@ describe('importKip', () => {
     expect(r.skipped.map((k) => k.reason)).toEqual([
       'its latitude and longitude come from two positions',
       'its latitude and longitude are no position of this vessel',
-      'it shows the time self.environment.sunlight.times.sunrise names, a clock here only its own'
+      'it shows the time self.environment.sunlight.times.sunrise names, a clock here only its own',
+      'its path is no position of this vessel'
     ])
     expect(r.partial.map((k) => [k.widget, k.reason])).toEqual([
       ['a position', 'longitude shown as dms, like the latitude'],
@@ -687,6 +711,7 @@ describe('importKip', () => {
       ['Watch', '12-hour time shown as 24-hour'],
       ['Log', 'seconds not shown with a date'],
       ['Weekday', 'date shown as year-month-day'],
+      ['Date', 'date shown as year-month-day'],
       [
         'TTS',
         'counts down on the panel from 5 minutes, not from the start time the server holds'

@@ -749,6 +749,22 @@ function convert(
           ? m[1]
           : null
       }
+      const bindOf = (p: string): { bind?: string } =>
+        p === 'navigation.position' ? {} : { bind: p }
+      // SKip 15 and later name the object itself
+      const whole = slot('positionPath')
+      if (whole) {
+        const p = kipPath(whole.path)
+        if (!p || !POSITION_PATHS.includes(p))
+          return none('its path is no position of this vessel')
+        if (!can('position')) return none('the display has no position')
+        return one({
+          type: 'position',
+          label: name || 'Position',
+          ...bindOf(p),
+          ...tint
+        })
+      }
       const lat = field('latPath', 'latitude')
       const lon = field('longPath', 'longitude')
       if (!lat || !lon)
@@ -767,7 +783,7 @@ function convert(
       return one({
         type: 'position',
         label: name || 'Position',
-        ...(lat === 'navigation.position' ? {} : { bind: lat }),
+        ...bindOf(lat),
         format,
         ...tint
       })
@@ -796,8 +812,11 @@ function convert(
       const time = /[HhKkm]/.test(fmt)
       const seconds = /s/.test(fmt)
       if (/[hKa]/.test(fmt)) notes.push('12-hour time shown as 24-hour')
-      if (date && !/^\W*y+\W+M+\W+d+\b/.test(fmt.trim()))
-        notes.push('date shown as year-month-day')
+      // the panel's date is year, month, day and nothing else
+      const fields = (fmt.match(/([GyYQqMLwWdDEc])\1*/g) ?? [])
+        .map((f) => f.charAt(0))
+        .join('')
+      if (date && fields !== 'yMd') notes.push('date shown as year-month-day')
       if (date && time && seconds) notes.push('seconds not shown with a date')
       const zone = String(cfg.dateTimezone ?? '')
       const utc = /^(?:Etc\/)?(?:UTC|GMT|Zulu|UCT)$/i.test(zone)
