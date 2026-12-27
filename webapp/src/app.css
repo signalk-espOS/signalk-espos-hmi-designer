@@ -857,6 +857,11 @@ button.danger,
 .device-pop p {
   margin: 0 6px;
 }
+/* A display's name and server can be longer than the popover is wide. */
+.device-pop select {
+  width: 100%;
+  min-width: 0;
+}
 .mono {
   font-family: ui-monospace, monospace;
 }
