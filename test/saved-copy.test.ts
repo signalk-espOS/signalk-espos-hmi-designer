@@ -147,4 +147,17 @@ describe('createSavedCopy', () => {
     waiting.landed()
     expect(c.state()).toBe('unseen')
   })
+  it('counts a read that found none against one that found a copy', () => {
+    const c = createSavedCopy()
+    const first = c.read()
+    c.read().answered(null, false).settle()
+    first.answered(A, false).landed()
+    expect(c.state()).toBe('unseen')
+  })
+
+  it('asks when a read finds none where a copy was known', () => {
+    const c = showing(A)
+    c.read().answered(null, false)
+    expect(c.state()).toBe('unseen')
+  })
 })

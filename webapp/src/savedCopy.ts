@@ -35,14 +35,19 @@ export interface SavedCopy {
   save(copy: string): { stored(): void; ended(): void }
 }
 
+// what a read that found no saved layout records: no layout is JSON null
+const NONE = 'null'
+
 /**
  * Each save and read of the saved layout on its way collects the copies
  * the other reads found meanwhile ('' for one the plugin was still
- * storing). The plugin takes no snapshot in the order the reads were
- * sent, so a copy other than its own may be another page's save stored
- * after it: only one that ran with no such find marks the copy known, and
- * what a read found holds whatever its turn and whether it is shown.
+ * storing, 'null' for none saved). The plugin takes no snapshot in the
+ * order the reads were sent, so a copy other than its own may be another
+ * page's save stored after it: only one that ran with no such find marks
+ * the copy known, and what a read found holds whatever its turn and
+ * whether it is shown.
  */
+
 export function createSavedCopy(): SavedCopy {
   let state: SavedCopyState = 'reading'
   // the copy last shown or stored here
@@ -62,7 +67,8 @@ export function createSavedCopy(): SavedCopy {
     found: readonly string[]
   ): void => {
     known = copy
-    const other = found.some((c) => c !== copy && c !== '')
+    const own = copy ?? NONE
+    const other = found.some((c) => c !== own && c !== '')
     state = other
       ? 'unseen'
       : pending || found.includes('')
@@ -82,9 +88,9 @@ export function createSavedCopy(): SavedCopy {
           watching.delete(found)
           const copy =
             saved === null || saved === undefined ? null : JSON.stringify(saved)
-          const mark = pending ? '' : copy
-          if (mark !== null) for (const w of watching) w.push(mark)
-          if (copy !== null && copy !== known) state = 'unseen'
+          const mark = pending ? '' : (copy ?? NONE)
+          for (const w of watching) w.push(mark)
+          if (copy !== known) state = 'unseen'
           else if (pending && state === 'known') state = 'pending'
           const answersAt = ++answers
           return {
