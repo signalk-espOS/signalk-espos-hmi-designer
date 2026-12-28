@@ -528,6 +528,32 @@ describe('layout persistence', () => {
     expect(after.at(-1)?.[0]).toBe('pageNew')
   })
 
+  it('costs no page its place for a save a stop cut short', async () => {
+    const order = path.join(dataDir, 'layout-order.json')
+    const pages: unknown[] = Array.from({ length: 1000 }, (_, i) => [
+      `p${i}`,
+      1
+    ])
+    // what a stop between writing the order and the layout leaves
+    pages.push(['pageNew', 0, 1])
+    await fs.writeFile(order, JSON.stringify(pages))
+    const m = await mount(dataDir)
+    mounted = m
+    const res = await fetch(`${m.base}/layout`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Save-Order': 'p999:2'
+      },
+      body: JSON.stringify({ schema: 1, widgets: [] })
+    })
+    expect(res.status).toBe(200)
+    const after = JSON.parse(await fs.readFile(order, 'utf-8')) as unknown[][]
+    expect(after.map((e) => e[0])).toContain('p0')
+    // the cut-short page still refuses its earlier saves
+    expect(after.find((e) => e[0] === 'pageNew')).toEqual(['pageNew', 0, 1])
+  })
+
   it('keeps a page that settled a Load among the pages it remembers', async () => {
     const order = path.join(dataDir, 'layout-order.json')
     await fs.writeFile(

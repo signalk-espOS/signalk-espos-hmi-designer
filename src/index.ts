@@ -160,10 +160,16 @@ const plugin = (app: ServerAPI): Plugin => {
   // disk, in the order the pages last saved, for the last ORDER_PAGES
   // pages: dropping one sooner would let a save it holds back land.
   let savedOrder: Map<string, number> | undefined
+  // Pages whose save was numbered but whose layout was not yet stored (a
+  // stop in between leaves them so): kept, so the saves they refuse stay
+  // refused, but not counted among the pages kept, so they cost no other
+  // page its place.
+  let openPages = new Set<string>()
   const orderFile = (): string => path.join(app.getDataDirPath(), ORDER_FILE)
   const loadOrder = async (): Promise<Map<string, number>> => {
     if (savedOrder) return savedOrder
     const loaded = new Map<string, number>()
+    const open = new Set<string>()
     let text: string | undefined
     try {
       text = await fs.readFile(orderFile(), 'utf8')
@@ -184,6 +190,7 @@ const plugin = (app: ServerAPI): Plugin => {
           )
             throw bad()
           loaded.set(e[0], e[1])
+          if (e[2] === 1) open.add(e[0])
         }
       } else if (typeof raw === 'object' && raw !== null) {
         // the first form, { page: { seq, at } }, from before the count
@@ -195,29 +202,43 @@ const plugin = (app: ServerAPI): Plugin => {
       } else throw bad()
     }
     savedOrder = loaded
+    openPages = open
     return loaded
   }
-  const writeOrder = async (next: Map<string, number>): Promise<void> => {
+  const writeOrder = async (
+    next: Map<string, number>,
+    open: Set<string>
+  ): Promise<void> => {
     const dir = app.getDataDirPath()
     await fs.mkdir(dir, { recursive: true })
     const tmp = `${orderFile()}.tmp`
-    await fs.writeFile(tmp, JSON.stringify([...next]))
+    // an older plugin reads the first two fields and ignores the mark
+    const rows = [...next].map(([p, n]) => (open.has(p) ? [p, n, 1] : [p, n]))
+    await fs.writeFile(tmp, JSON.stringify(rows))
     await fs.rename(tmp, orderFile())
     savedOrder = next
+    openPages = open
   }
-  const trimmed = (order: Map<string, number>): Map<string, number> => {
+  // The oldest pages go first, open ones aside: those are not counted.
+  const trimmed = (
+    order: Map<string, number>,
+    open: Set<string>
+  ): Map<string, number> => {
     const next = new Map(order)
+    let counted = [...next.keys()].filter((p) => !open.has(p)).length
     for (const p of next.keys()) {
-      if (next.size <= ORDER_PAGES) break
+      if (counted <= ORDER_PAGES) break
+      if (open.has(p)) continue
       next.delete(p)
+      counted--
     }
     return next
   }
   // Sets a page's number and writes the order out; the page moves to the
-  // end, as the one that saved last. `trim: false` keeps the oldest page
-  // for now, for a save whose layout is not written yet: dropping it only
-  // once that layout is in place means a stop in between costs no other
-  // page its place.
+  // end, as the one that saved last. `trim: false` is for a save whose
+  // layout is not written yet: the page stays open, and the oldest page is
+  // dropped only once that layout is in place (closeOrder), so a stop in
+  // between costs no other page its place.
   const setOrder = async (
     page: string,
     seq: number,
@@ -226,7 +247,10 @@ const plugin = (app: ServerAPI): Plugin => {
     const next = new Map(await loadOrder())
     next.delete(page)
     next.set(page, seq)
-    await writeOrder(trim ? trimmed(next) : next)
+    const open = new Set(openPages)
+    if (trim) open.delete(page)
+    else open.add(page)
+    await writeOrder(trim ? trimmed(next, open) : next, open)
   }
   return {
     id: PLUGIN_ID,
@@ -399,8 +423,10 @@ const plugin = (app: ServerAPI): Plugin => {
         let superseded = false
         const write = layoutWrites.then(async () => {
           let before: Map<string, number> | undefined
+          let beforeOpen = openPages
           if (order) {
             before = await loadOrder()
+            beforeOpen = openPages
             const known = before.get(order.page)
             if (known !== undefined && order.seq <= known) {
               superseded = true
@@ -422,7 +448,7 @@ const plugin = (app: ServerAPI): Plugin => {
             // it dropped included) and an earlier save of the page may
             // still land; if even this fails, the order stays as written
             if (before)
-              await writeOrder(before).catch((e: Error) => {
+              await writeOrder(before, beforeOpen).catch((e: Error) => {
                 app.error(`could not write ${ORDER_FILE}: ${e.message}`)
               })
             throw err
@@ -430,10 +456,13 @@ const plugin = (app: ServerAPI): Plugin => {
           // only a numbered save loaded the order; one without a number
           // must not fail over a file it never needed, once it is stored
           const kept = order ? savedOrder : undefined
-          if (kept && kept.size > ORDER_PAGES) {
-            // the save is stored; a list one page too long until the next
-            // write is safe, so a failure here only waits for that one
-            await writeOrder(trimmed(kept)).catch((e: Error) => {
+          if (order && kept) {
+            const open = new Set(openPages)
+            open.delete(order.page)
+            // the save is stored; a page left open and a list one page too
+            // long until the next write are safe, so a failure here only
+            // waits for that one
+            await writeOrder(trimmed(kept, open), open).catch((e: Error) => {
               app.error(`could not write ${ORDER_FILE}: ${e.message}`)
             })
           }

@@ -160,4 +160,12 @@ describe('createSavedCopy', () => {
     c.read().answered(null, false)
     expect(c.state()).toBe('unseen')
   })
+  it('stays pending on none saved while the plugin was still storing', () => {
+    const c = createSavedCopy()
+    c.read().answered(null, true).settle()
+    expect(c.state()).toBe('pending')
+    const d = showing(A)
+    d.read().answered(null, true).settle()
+    expect(d.state()).toBe('pending')
+  })
 })
