@@ -48,19 +48,27 @@ export function createSavedCopy(): SavedCopy {
   // the copy last shown or stored here
   let known: string | null = null
   const watching = new Set<string[]>()
-  // reads that found another copy than the known one, or one still being
-  // stored: a read waiting for the canvas lands without clearing them
-  let doubts = 0
+  // every answer a read got and every save stored: a read waiting for
+  // the canvas lands as known only if none came in meanwhile, as any of
+  // them may be newer
+  let answers = 0
+  // saves are numbered as sent: one stored after a later one was stored
+  // does not make its copy the known one
+  let savesSent = 0
+  let lastStored = -1
   const settle = (
     copy: string | null,
     pending: boolean,
-    clean: boolean
+    found: readonly string[]
   ): void => {
     known = copy
-    state = pending ? 'pending' : clean ? 'known' : 'unseen'
+    const other = found.some((c) => c !== copy && c !== '')
+    state = other
+      ? 'unseen'
+      : pending || found.includes('')
+        ? 'pending'
+        : 'known'
   }
-  const cleanFor = (found: string[], copy: string | null): boolean =>
-    found.every((c) => c === copy)
   return {
     state: () => state,
     move(from, to) {
@@ -76,20 +84,22 @@ export function createSavedCopy(): SavedCopy {
             saved === null || saved === undefined ? null : JSON.stringify(saved)
           const mark = pending ? '' : copy
           if (mark !== null) for (const w of watching) w.push(mark)
-          if (copy !== null && copy !== known) {
-            state = 'unseen'
-            doubts++
-          } else if (pending) {
-            if (state === 'known') state = 'pending'
-            doubts++
-          }
-          const clean = cleanFor(found, copy)
-          const doubtsAt = doubts
+          if (copy !== null && copy !== known) state = 'unseen'
+          else if (pending && state === 'known') state = 'pending'
+          const answersAt = ++answers
           return {
             found: copy,
             matches: copy === known,
-            settle: () => settle(copy, pending, clean),
-            landed: () => settle(copy, pending, clean && doubts === doubtsAt)
+            settle: () => settle(copy, pending, found),
+            landed: () => {
+              if (answers === answersAt) settle(copy, pending, found)
+              else {
+                // another answer came in while this one waited: either
+                // may be the newer, so Save asks
+                known = copy
+                state = 'unseen'
+              }
+            }
           }
         },
         failed() {
@@ -99,11 +109,21 @@ export function createSavedCopy(): SavedCopy {
     },
     save(copy) {
       const found: string[] = []
+      const n = savesSent++
       watching.add(found)
       return {
         stored() {
           watching.delete(found)
-          settle(copy, false, cleanFor(found, copy))
+          // a read waiting for the canvas lands after it as unsure
+          answers++
+          if (n < lastStored) {
+            // stored after a later save of this page: where the plugin
+            // keeps no order, either may be the one on the server
+            state = 'unseen'
+            return
+          }
+          lastStored = n
+          settle(copy, false, found)
         },
         ended() {
           watching.delete(found)

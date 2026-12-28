@@ -109,4 +109,42 @@ describe('createSavedCopy', () => {
     c.move('reading', 'unseen')
     expect(c.state()).toBe('unread')
   })
+  it('keeps asking when a read lands after a matching one came in', () => {
+    // the first read found B and waited for the canvas; the second found
+    // A, which may be the newer
+    const c = showing(A)
+    const waiting = c.read().answered(B, false)
+    c.read().answered(A, false)
+    waiting.landed()
+    expect(c.state()).toBe('unseen')
+  })
+
+  it('stays pending after a save when a read meanwhile was still storing', () => {
+    const c = showing(A)
+    const saving = c.save(JSON.stringify(A))
+    c.read().answered(A, true)
+    saving.stored()
+    expect(c.state()).toBe('pending')
+    c.read().answered(A, false).landed()
+    expect(c.state()).toBe('known')
+  })
+
+  it('keeps the copy of the later save when answers come in reverse', () => {
+    const c = showing(A)
+    const first = c.save(JSON.stringify(A))
+    const second = c.save(JSON.stringify(B))
+    second.stored()
+    first.stored()
+    // either may be on the server where the plugin keeps no order
+    expect(c.state()).toBe('unseen')
+    expect(c.read().answered(B, false).matches).toBe(true)
+  })
+
+  it('keeps asking when a read lands after a save stored', () => {
+    const c = showing(A)
+    const waiting = c.read().answered(A, false)
+    c.save(JSON.stringify(B)).stored()
+    waiting.landed()
+    expect(c.state()).toBe('unseen')
+  })
 })
