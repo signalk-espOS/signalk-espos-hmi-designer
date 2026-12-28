@@ -233,7 +233,8 @@ Angular style, for commit messages and PR titles alike:
   `docs`, `build`, `ci`. Pick the one that describes the change's
   effect, not the files touched: a fix that also adds a test is
   `fix`; a commit that only adds tests is `test`; dependency bumps
-  are `build(deps)`.
+  are `build(deps)`, except a new renderer (`track-wasm.yml`), which
+  changes what users see and is `fix(deps)`.
 - **scope** is optional and names the area: `widgets`, `schema`,
   `preview`, `inspector`, `device`, `push`, `meta`, `plugin`,
   `publish`, `deps`. Omit it when the change is repo-wide.

@@ -152,7 +152,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
-          git commit -am "build(deps): bump the renderer to wasm ${TAG#v}" \
+          # fix, not build: a new renderer changes what users see, so it belongs
+          # under Fixes in the release notes (label-by-title.yml).
+          git commit -am "fix(deps): bump the renderer to wasm ${TAG#v}" \
                      -m "Moves the copy-wasm.sh pin from $CURRENT to $SHA, the commit of $WASM_REPO $TAG."
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
           {
@@ -163,7 +165,7 @@ jobs:
             echo "Opened by \`track-wasm.yml\` after the renderer's release. This pull request's CI fetches the bundle at the new pin."
           } > body.md
           url=$(gh pr create --base "$BASE" --head "$BRANCH" \
-            --title "build(deps): bump the renderer to wasm ${TAG#v}" --body-file body.md)
+            --title "fix(deps): bump the renderer to wasm ${TAG#v}" --body-file body.md)
           echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"
 
       # Two pin pull requests edit the same line; keep only the newest open
