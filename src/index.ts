@@ -251,8 +251,8 @@ const plugin = (app: ServerAPI): Plugin => {
       // Anyone allowed to read the server may browse for panels and open
       // the saved layout; saving it and talking to a panel stay admin-only.
       // Servers before 2.34 have no access() and gate no plugin route.
-      const readable =
-        typeof router.access === 'function' ? router.access('readonly') : router
+      const gated = typeof router.access === 'function'
+      const readable = gated ? router.access('readonly') : router
       // Browse the LAN for cockpit panels so the webapp does not have to
       // guess a hostname. Devices advertise `_signalk-player._tcp`;
       // espOS names them per-MAC (espos-<mac4>), so no hardcoded default
@@ -390,7 +390,10 @@ const plugin = (app: ServerAPI): Plugin => {
           return
         }
         const body = JSON.stringify(req.body)
-        const order = saveOrder(req)
+        // Only where the server gates plugin writes: elsewhere anyone could
+        // number a save after a page's and shut that page out for good, as
+        // with the fence below
+        const order = gated ? saveOrder(req) : undefined
         // One write at a time, in the order the saves arrive: two at once
         // would share the temporary file.
         let superseded = false
@@ -466,7 +469,7 @@ const plugin = (app: ServerAPI): Plugin => {
       // before it, so it is offered only where the server gates writes to
       // plugin routes (2.34+, with access()): elsewhere anyone could shut a
       // page out. There a Load goes ahead unfenced and says so.
-      if (typeof router.access === 'function') {
+      if (gated) {
         router.post('/layout/fence', async (req: Request, res: Response) => {
           const order = saveOrder(req)
           if (!order) {

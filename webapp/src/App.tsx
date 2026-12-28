@@ -969,7 +969,7 @@ export function App(): React.JSX.Element {
   // whichever Load, import or edit took the canvas first.
   const savedCopy = useRef<SavedCopy>('reading')
   // The saved copy as last shown or stored here: a Load that returns
-  // another one leaves Save asking, unless a newer read settled it.
+  // another one, even one overtaken by a newer Load, leaves Save asking.
   const knownCopy = useRef<string | null>(null)
   const storeCopy = (copy: string): void => {
     knownCopy.current = copy
@@ -2300,10 +2300,15 @@ export function App(): React.JSX.Element {
       }
       // the server holds a copy this canvas has not shown until it lands:
       // an edit or a newer import that keeps the canvas leaves Save asking.
-      // Taken in its turn: the plugin answers reads after the saves it
-      // accepted, so a newer read saw the server's copy as it is now, and
-      // an older answer that differs is only older
-      if (JSON.stringify(saved) !== knownCopy.current) settle('unseen')
+      // An answer that differs asks even if a newer Load overtook it: the
+      // plugin takes no snapshot in the order the reads were sent, so the
+      // older one may have seen a newer save from another page. One that
+      // matches is settled whether or not it lands, so an older answer
+      // that comes later cannot undo what it found.
+      if (JSON.stringify(saved) !== knownCopy.current) {
+        settle('unseen')
+        savedCopy.current = 'unseen'
+      } else settle(stored)
       checkLayout(saved)
       claim.land((before) => {
         // an edit made while the server answered wins, as it does over

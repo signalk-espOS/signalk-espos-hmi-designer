@@ -1048,7 +1048,7 @@ describe('GET /devices', () => {
 })
 
 describe('route access', () => {
-  it('offers no fence on a server that gates no plugin route', async () => {
+  it('offers no fence and keeps no order on a server that gates no plugin route', async () => {
     const dir = await fs.mkdtemp(path.join(tmpdir(), 'hmi-nogate-'))
     const p = plugin(fakeApp(dir).app)
     const router = express.Router()
@@ -1065,6 +1065,18 @@ describe('route access', () => {
       })
       // the status the Designer reads as "no fence here"
       expect(res.status).toBe(404)
+      // nor does a numbered save leave an order behind that would refuse
+      // the page's own saves later
+      const put = await fetch(`${listeningUrl(server)}${PREFIX}/layout`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Save-Order': 'pageA:5'
+        },
+        body: JSON.stringify({ schema: 1, widgets: [] })
+      })
+      expect(put.status).toBe(200)
+      expect(await put.json()).toEqual({ ok: true })
       await expect(
         fs.stat(path.join(dir, 'layout-order.json'))
       ).rejects.toThrow()
