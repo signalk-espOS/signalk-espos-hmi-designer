@@ -1013,6 +1013,8 @@ export function App(): React.JSX.Element {
           // none saved, unless a save meanwhile stored one after the read
           // or the one the plugin was still storing creates it
           if (overwritten()) {
+            // a save that failed meanwhile leaves the server's copy unclear
+            if (savedCopy.current === 'reading') savedCopy.current = 'unseen'
             claim.none('')
             return
           }
@@ -2299,8 +2301,10 @@ export function App(): React.JSX.Element {
       // the server holds a copy this canvas has not shown until it lands:
       // an edit or a newer import that keeps the canvas leaves Save asking.
       // An answer that differs asks even if a newer Load or Save overtook
-      // it: without an order from the server, asking once is the safe side
+      // it, as asking once is the safe side; taken in its turn too, so an
+      // older read answered later does not settle it back
       if (JSON.stringify(saved) !== knownCopy.current) {
+        settle('unseen')
         savedCopy.current = 'unseen'
       }
       checkLayout(saved)

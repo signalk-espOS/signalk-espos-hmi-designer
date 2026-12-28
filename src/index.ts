@@ -119,6 +119,14 @@ function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   })
 }
 
+/** The designer numbers its saves per page, so one it gave up on that
+ *  arrives after a later one was stored cannot replace it. */
+function saveOrder(req: Request): { page: string; seq: number } | undefined {
+  const m = /^([\w-]{1,64}):(\d{1,15})$/.exec(req.get('X-Save-Order') ?? '')
+  if (!m?.[1] || !m[2]) return undefined
+  return { page: m[1], seq: Number(m[2]) }
+}
+
 /**
  * SignalK plugin entry for the HMI Designer webapp.
  *
@@ -138,15 +146,12 @@ function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
  *   GET  /devices          — browses mDNS for panels, and for other
  *                            Signal K servers whose signalk-espos-hmi
  *                            displays the designer can push to.
+ *
+ *   GET/PUT /layout        — the saved layout; saves are stored in the
+ *                            order each page sent them (X-Save-Order).
+ *   POST /layout/fence     — refuses the saves a page sent so far, before
+ *                            it reads the saved layout.
  */
-/** The designer numbers its saves per page, so one it gave up on that
- *  arrives after a later one was stored cannot replace it. */
-function saveOrder(req: Request): { page: string; seq: number } | undefined {
-  const m = /^([\w-]{1,64}):(\d{1,15})$/.exec(req.get('X-Save-Order') ?? '')
-  if (!m?.[1] || !m[2]) return undefined
-  return { page: m[1], seq: Number(m[2]) }
-}
-
 const plugin = (app: ServerAPI): Plugin => {
   const remote = new RemoteAccess(() => app.getDataDirPath())
   let layoutWrites: Promise<void> = Promise.resolve()
@@ -419,8 +424,10 @@ const plugin = (app: ServerAPI): Plugin => {
               })
             throw err
           }
-          const kept = await loadOrder()
-          if (kept.size > ORDER_PAGES) {
+          // only a numbered save loaded the order; one without a number
+          // must not fail over a file it never needed, once it is stored
+          const kept = order ? savedOrder : undefined
+          if (kept && kept.size > ORDER_PAGES) {
             // the save is stored; a list one page too long until the next
             // write is safe, so a failure here only waits for that one
             await writeOrder(trimmed(kept)).catch((e: Error) => {
@@ -443,8 +450,11 @@ const plugin = (app: ServerAPI): Plugin => {
           res.json(order ? { ok: true, ordered: true } : { ok: true })
         } catch (err) {
           // nothing replaced the saved file: the rename is the last step
-          const e = err as Error
-          res.status(500).json({ error: e.message, stored: false })
+          // the file system's message names server paths
+          app.error(`could not store the layout: ${(err as Error).message}`)
+          res
+            .status(500)
+            .json({ error: 'could not store the layout', stored: false })
         }
       })
 

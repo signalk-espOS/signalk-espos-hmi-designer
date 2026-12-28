@@ -394,6 +394,21 @@ describe('layout persistence', () => {
     await expect(fs.stat(path.join(dataDir, 'layout.json'))).rejects.toThrow()
   })
 
+  it('stores a save without an order even when the order cannot be read', async () => {
+    await fs.writeFile(path.join(dataDir, 'layout-order.json'), '{"pageA":')
+    const m = await mount(dataDir)
+    mounted = m
+    const res = await fetch(`${m.base}/layout`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schema: 1, widgets: [] })
+    })
+    expect(res.status).toBe(200)
+    expect(
+      JSON.parse(await fs.readFile(path.join(dataDir, 'layout.json'), 'utf8'))
+    ).toEqual({ schema: 1, widgets: [] })
+  })
+
   it('refuses the saves a fence holds back, and only those', async () => {
     const m = await mount(dataDir)
     mounted = m

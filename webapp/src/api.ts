@@ -312,7 +312,6 @@ export async function loadSavedLayout(
   return { layout: (await r.json()) as Layout, pending }
 }
 
-/** Persist a layout to the plugin's data dir (atomic write). */
 /** The server answered a save and did not store it. */
 export class SaveRefused extends Error {}
 
@@ -321,7 +320,8 @@ export class SaveRefused extends Error {}
 const savePage = Math.random().toString(36).slice(2, 12)
 let saveSeq = 0
 
-/** Resolves once stored, with whether the plugin held the save order:
+/** Persists a layout to the plugin's data dir (atomic write). Resolves
+ *  once stored, with whether the plugin held the save order:
  *  one from before it does not, so a save of this page it gave up on may
  *  still land after this one. */
 export async function saveLayout(
