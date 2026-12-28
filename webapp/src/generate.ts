@@ -494,13 +494,18 @@ export function generateScreens(
     }
   }
   if (can('toggle')) {
-    for (const i of info) {
-      const m = /^electrical\.switches\.([^.]+)\.state$/.exec(i.path)
+    // An NMEA 2000 switch bank names a switch by bank and number
+    // (`bank.12.3`), so bank 6 comes before bank 10.
+    const byNumber = [...info].sort((a, b) =>
+      a.path.localeCompare(b.path, 'en', { numeric: true })
+    )
+    for (const i of byNumber) {
+      const m = /^electrical\.switches\.(.+)\.state$/.exec(i.path)
       // only a switch a plugin takes a PUT on can be switched from here
       if (!m || !i.writable) continue
       const label = labelFor(
         byPath.get(`electrical.switches.${m[1]}`) ?? i,
-        words(m[1])
+        words(m[1]?.replaceAll('.', ' '))
       )
       items.push({
         group: 'Switches',
