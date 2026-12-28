@@ -971,9 +971,21 @@ export function App(): React.JSX.Element {
   // The saved copy as last shown or stored here: a Load that returns
   // another one, even one overtaken by a newer Load, leaves Save asking.
   const knownCopy = useRef<string | null>(null)
-  const storeCopy = (copy: string): void => {
-    knownCopy.current = copy
-    savedCopy.current = 'known'
+  // The saves on their way, each with whether a read meanwhile found
+  // another copy (or one the plugin was still storing): a save that
+  // stored still leaves Save asking then, as that copy may be another
+  // page's save stored after it.
+  type SaveWatch = { copy: string; conflict: boolean }
+  const savesOut = useRef(new Set<SaveWatch>())
+  const watchSave = (copy: string): SaveWatch => {
+    const w = { copy, conflict: false }
+    savesOut.current.add(w)
+    return w
+  }
+  const storeCopy = (w: SaveWatch): void => {
+    knownCopy.current = w.copy
+    if (!w.conflict) savedCopy.current = 'known'
+    else if (savedCopy.current === 'known') savedCopy.current = 'unseen'
   }
   // Reads of the saved layout in the order they were sent: an answer
   // that arrives after a later read's never sets what that one found.
@@ -994,6 +1006,9 @@ export function App(): React.JSX.Element {
   // older or overlapped read may have seen another page's newer save, or
   // one the plugin was still storing.
   const noteAnswer = (saved: Layout | null, pending: boolean): void => {
+    const found = saved ? JSON.stringify(saved) : null
+    for (const w of savesOut.current)
+      if (pending || (found !== null && found !== w.copy)) w.conflict = true
     if (saved && JSON.stringify(saved) !== knownCopy.current)
       savedCopy.current = 'unseen'
     else if (pending && savedCopy.current === 'known')
@@ -2212,8 +2227,13 @@ export function App(): React.JSX.Element {
       // the canvas as it is now: a confirmation may have waited
       // bounded, as a Load is dropped while a save runs
       const doc = layoutDocRef.current
-      await saveTracked(doc)
-      storeCopy(JSON.stringify(doc))
+      const w = watchSave(JSON.stringify(doc))
+      try {
+        await saveTracked(doc)
+      } finally {
+        savesOut.current.delete(w)
+      }
+      storeCopy(w)
       // an import, a generation or an edit while the save ran is not in it
       setFileMsg(
         layoutDocRef.current === doc
@@ -2735,8 +2755,13 @@ export function App(): React.JSX.Element {
         )
       } else if (r.ok) {
         try {
-          await saveTracked(layoutDoc)
-          storeCopy(JSON.stringify(layoutDoc))
+          const w = watchSave(JSON.stringify(layoutDoc))
+          try {
+            await saveTracked(layoutDoc)
+          } finally {
+            savesOut.current.delete(w)
+          }
+          storeCopy(w)
         } catch (e) {
           warnSave('pushed; saving on the SK server', e)
         }
