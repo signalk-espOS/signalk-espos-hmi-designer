@@ -989,6 +989,16 @@ export function App(): React.JSX.Element {
       if (copy !== undefined) knownCopy.current = copy
     }
   }
+  // What a read found holds whatever its turn and whether it is dropped:
+  // the plugin takes no snapshot in the order the reads were sent, so an
+  // older or overlapped read may have seen another page's newer save, or
+  // one the plugin was still storing.
+  const noteAnswer = (saved: Layout | null, pending: boolean): void => {
+    if (saved && JSON.stringify(saved) !== knownCopy.current)
+      savedCopy.current = 'unseen'
+    else if (pending && savedCopy.current === 'known')
+      savedCopy.current = 'pending'
+  }
   // A read of the saved layout that a save overlapped is out of date,
   // whatever else happened (serverWrites.ts).
   const serverWrites = useRef(createServerWrites())
@@ -1009,6 +1019,7 @@ export function App(): React.JSX.Element {
     // layout still comes up
     void loadSavedLayout()
       .then(({ layout: saved, pending }) => {
+        noteAnswer(saved, pending)
         if (!saved) {
           // none saved, unless a save meanwhile stored one after the read
           // or the one the plugin was still storing creates it
@@ -2283,6 +2294,7 @@ export function App(): React.JSX.Element {
       const { layout: saved, pending } = await loadSavedLayout(readDeadline)
       const stored = pending ? 'pending' : 'known'
       const note = `${pending ? PENDING_NOTE : ''}${caveat}`
+      noteAnswer(saved, pending)
       if (overwritten()) {
         nothing(dropNote)
         return
@@ -2300,15 +2312,11 @@ export function App(): React.JSX.Element {
       }
       // the server holds a copy this canvas has not shown until it lands:
       // an edit or a newer import that keeps the canvas leaves Save asking.
-      // An answer that differs asks even if a newer Load overtook it: the
-      // plugin takes no snapshot in the order the reads were sent, so the
-      // older one may have seen a newer save from another page. One that
-      // matches is settled whether or not it lands, so an older answer
-      // that comes later cannot undo what it found.
-      if (JSON.stringify(saved) !== knownCopy.current) {
-        settle('unseen')
-        savedCopy.current = 'unseen'
-      } else settle(stored)
+      // Taken in its turn as well as by noteAnswer above; one that matches
+      // is settled whether or not it lands, so an older answer that comes
+      // later cannot undo what it found
+      if (JSON.stringify(saved) !== knownCopy.current) settle('unseen')
+      else settle(stored)
       checkLayout(saved)
       claim.land((before) => {
         // an edit made while the server answered wins, as it does over
