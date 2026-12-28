@@ -30,9 +30,10 @@ export interface SavedCopy {
     answered(saved: unknown, pending: boolean): ReadAnswer
     failed(): void
   }
-  /** Call as a save is sent; `stored` once it stored, `ended` when it
-   *  failed or got no answer. */
-  save(copy: string): { stored(): void; ended(): void }
+  /** Call as a save is sent; `stored` once it stored (`ordered` false
+   *  when the plugin kept no save order), `ended` when it failed or got
+   *  no answer. */
+  save(copy: string): { stored(ordered?: boolean): void; ended(): void }
 }
 
 // what a read that found no saved layout records: no layout is JSON null
@@ -61,6 +62,7 @@ export function createSavedCopy(): SavedCopy {
   // does not make its copy the known one
   let savesSent = 0
   let lastStored = -1
+  const saving = new Set<{ copy: string; overlapped: boolean }>()
   const settle = (
     copy: string | null,
     pending: boolean,
@@ -117,22 +119,33 @@ export function createSavedCopy(): SavedCopy {
       const found: string[] = []
       const n = savesSent++
       watching.add(found)
+      // another save of a different copy on its way at the same time: a
+      // plugin that keeps no order may store the two in either order,
+      // whatever the answers say
+      const me = { copy, overlapped: false }
+      for (const other of saving)
+        if (other.copy !== copy) other.overlapped = me.overlapped = true
+      saving.add(me)
       return {
-        stored() {
+        stored(ordered = true) {
           watching.delete(found)
+          saving.delete(me)
           // a read waiting for the canvas lands after it as unsure
           answers++
           if (n < lastStored) {
             // stored after a later save of this page: where the plugin
-            // keeps no order, either may be the one on the server
-            state = 'unseen'
+            // keeps no order, either may be the one on the server, which
+            // matters only when the two differ
+            if (copy !== known) state = 'unseen'
             return
           }
           lastStored = n
           settle(copy, false, found)
+          if (!ordered && me.overlapped && state === 'known') state = 'unseen'
         },
         ended() {
           watching.delete(found)
+          saving.delete(me)
         }
       }
     }

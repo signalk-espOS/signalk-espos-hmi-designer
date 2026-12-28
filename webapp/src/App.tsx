@@ -2142,7 +2142,7 @@ export function App(): React.JSX.Element {
 
   /** A save whose outcome the reads of the saved layout go by; one
    *  with no answer may still be stored (serverWrites.ts). */
-  const saveTracked = async (layout: Layout): Promise<void> => {
+  const saveTracked = async (layout: Layout): Promise<boolean> => {
     const done = serverWrites.current.start()
     try {
       const { ordered } = await saveLayout(
@@ -2152,6 +2152,7 @@ export function App(): React.JSX.Element {
       done(ordered ? 'saved' : 'unordered')
       // one that overlapped a save given up on settles nothing
       if (!serverWrites.current.unanswered()) setSaveWarn(null)
+      return ordered
     } catch (e) {
       done(e instanceof SaveRefused ? 'refused' : 'unknown')
       throw e
@@ -2177,13 +2178,14 @@ export function App(): React.JSX.Element {
       // bounded, as a Load is dropped while a save runs
       const doc = layoutDocRef.current
       const saving = savedCopy.save(JSON.stringify(doc))
+      let ordered: boolean
       try {
-        await saveTracked(doc)
+        ordered = await saveTracked(doc)
       } catch (e) {
         saving.ended()
         throw e
       }
-      saving.stored()
+      saving.stored(ordered)
       // an import, a generation or an edit while the save ran is not in it
       setFileMsg(
         layoutDocRef.current === doc
@@ -2709,13 +2711,14 @@ export function App(): React.JSX.Element {
       } else if (r.ok) {
         try {
           const saving = savedCopy.save(JSON.stringify(layoutDoc))
+          let ordered: boolean
           try {
-            await saveTracked(layoutDoc)
+            ordered = await saveTracked(layoutDoc)
           } catch (e) {
             saving.ended()
             throw e
           }
-          saving.stored()
+          saving.stored(ordered)
         } catch (e) {
           warnSave('pushed; saving on the SK server', e)
         }

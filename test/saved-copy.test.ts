@@ -168,4 +168,27 @@ describe('createSavedCopy', () => {
     d.read().answered(null, true).settle()
     expect(d.state()).toBe('pending')
   })
+  it('keeps the state when two saves of one copy answer in reverse', () => {
+    const c = showing(A)
+    const first = c.save(JSON.stringify(B))
+    const second = c.save(JSON.stringify(B))
+    second.stored()
+    first.stored()
+    expect(c.state()).toBe('known')
+  })
+  it('asks after overlapping saves a plugin stored without an order', () => {
+    const c = showing(A)
+    const first = c.save(JSON.stringify(A))
+    const second = c.save(JSON.stringify(B))
+    first.stored(false)
+    second.stored(false)
+    // the plugin may have stored them the other way round
+    expect(c.state()).toBe('unseen')
+  })
+
+  it('knows a lone save a plugin stored without an order', () => {
+    const c = showing(A)
+    c.save(JSON.stringify(B)).stored(false)
+    expect(c.state()).toBe('known')
+  })
 })
