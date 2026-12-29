@@ -87,7 +87,11 @@ export function createSavedCopy(): SavedCopy {
           const copy =
             saved === null || saved === undefined ? null : JSON.stringify(saved)
           const mark = pending ? '' : (copy ?? NONE)
-          for (const w of watching) w.add(mark)
+          // settling asks only whether a copy differs from its own, which
+          // two distinct copies always answer, so a read that never
+          // settles keeps no more than that
+          for (const w of watching)
+            if (mark === '' || w.size - (w.has('') ? 1 : 0) < 2) w.add(mark)
           if (copy !== known) state = 'unseen'
           else if (pending && state === 'known') state = 'pending'
           const answersAt = ++answers

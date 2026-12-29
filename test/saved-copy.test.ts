@@ -222,4 +222,13 @@ describe('createSavedCopy', () => {
     first.stored()
     expect(c.state()).toBe('unseen')
   })
+  it('still asks over a copy when a waiting read kept only two', () => {
+    const c = showing(A)
+    const waiting = c.read()
+    c.read().answered(A, false)
+    c.read().answered(B, false)
+    c.read().answered({ name: 'C' }, false)
+    waiting.answered(B, false).settle()
+    expect(c.state()).toBe('unseen')
+  })
 })
