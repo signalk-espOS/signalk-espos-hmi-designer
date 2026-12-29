@@ -53,7 +53,7 @@ export function createSavedCopy(): SavedCopy {
   let state: SavedCopyState = 'reading'
   // the copy last shown or stored here
   let known: string | null = null
-  const watching = new Set<string[]>()
+  const watching = new Set<Set<string>>()
   // every answer a read got and every save stored: a read waiting for
   // the canvas lands as known only if none came in meanwhile, as any of
   // them may be newer
@@ -66,16 +66,12 @@ export function createSavedCopy(): SavedCopy {
   const settle = (
     copy: string | null,
     pending: boolean,
-    found: readonly string[]
+    found: ReadonlySet<string>
   ): void => {
     known = copy
     const own = copy ?? NONE
-    const other = found.some((c) => c !== own && c !== '')
-    state = other
-      ? 'unseen'
-      : pending || found.includes('')
-        ? 'pending'
-        : 'known'
+    const other = [...found].some((c) => c !== own && c !== '')
+    state = other ? 'unseen' : pending || found.has('') ? 'pending' : 'known'
   }
   return {
     state: () => state,
@@ -83,7 +79,7 @@ export function createSavedCopy(): SavedCopy {
       if (state === from) state = to
     },
     read() {
-      const found: string[] = []
+      const found = new Set<string>()
       watching.add(found)
       return {
         answered(saved, pending) {
@@ -91,7 +87,7 @@ export function createSavedCopy(): SavedCopy {
           const copy =
             saved === null || saved === undefined ? null : JSON.stringify(saved)
           const mark = pending ? '' : (copy ?? NONE)
-          for (const w of watching) w.push(mark)
+          for (const w of watching) w.add(mark)
           if (copy !== known) state = 'unseen'
           else if (pending && state === 'known') state = 'pending'
           const answersAt = ++answers
@@ -116,7 +112,7 @@ export function createSavedCopy(): SavedCopy {
       }
     },
     save(copy) {
-      const found: string[] = []
+      const found = new Set<string>()
       const n = savesSent++
       watching.add(found)
       // another save of a different copy on its way at the same time: a
@@ -133,10 +129,11 @@ export function createSavedCopy(): SavedCopy {
           // a read waiting for the canvas lands after it as unsure
           answers++
           if (n < lastStored) {
-            // stored after a later save of this page: where the plugin
-            // keeps no order, either may be the one on the server, which
-            // matters only when the two differ
-            if (copy !== known) state = 'unseen'
+            // stored after a later save of this page. A plugin that keeps
+            // the order would have refused it after the later one, so it
+            // came first; where the plugin keeps none, either may be the
+            // one on the server, which matters only when the two differ
+            if (!ordered && copy !== known) state = 'unseen'
             return
           }
           lastStored = n

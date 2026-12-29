@@ -133,8 +133,8 @@ describe('createSavedCopy', () => {
     const c = showing(A)
     const first = c.save(JSON.stringify(A))
     const second = c.save(JSON.stringify(B))
-    second.stored()
-    first.stored()
+    second.stored(false)
+    first.stored(false)
     // either may be on the server where the plugin keeps no order
     expect(c.state()).toBe('unseen')
     expect(c.read().answered(B, false).matches).toBe(true)
@@ -190,5 +190,36 @@ describe('createSavedCopy', () => {
     const c = showing(A)
     c.save(JSON.stringify(B)).stored(false)
     expect(c.state()).toBe('known')
+  })
+  it('keeps the state for an older save the plugin stored in order', () => {
+    const c = showing(A)
+    const first = c.save(JSON.stringify(A))
+    const second = c.save(JSON.stringify(B))
+    second.stored(true)
+    // a plugin that keeps the order refuses A after B, so A came first
+    first.stored(true)
+    expect(c.state()).toBe('known')
+  })
+
+  it('keeps pending when an older save of the same copy answers last', () => {
+    const c = showing(A)
+    const first = c.save(JSON.stringify(B))
+    const second = c.save(JSON.stringify(B))
+    c.read().answered(B, true)
+    second.stored()
+    expect(c.state()).toBe('pending')
+    first.stored()
+    expect(c.state()).toBe('pending')
+  })
+
+  it('keeps unseen when an older save of the same copy answers last', () => {
+    const c = showing(A)
+    const first = c.save(JSON.stringify(B))
+    const second = c.save(JSON.stringify(B))
+    c.read().answered({ name: 'C' }, false)
+    second.stored()
+    expect(c.state()).toBe('unseen')
+    first.stored()
+    expect(c.state()).toBe('unseen')
   })
 })
