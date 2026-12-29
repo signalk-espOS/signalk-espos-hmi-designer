@@ -104,7 +104,10 @@ import {
   matchDevice,
   pushLayout,
   resolveBindPath,
+  FenceUnavailable,
+  fenceSaves,
   saveLayout,
+  SaveRefused,
   sortDevices,
   setBrightness,
   type DiscoveredDevice,
@@ -112,6 +115,8 @@ import {
   type PathMeta,
   type PushResult
 } from './api'
+import { createServerWrites } from './serverWrites'
+import { createSavedCopy, type SavedCopyState } from './savedCopy'
 import { createReplacements, type Claim } from './replacements'
 import { generateMetaPaths, generateScreens } from './generate'
 import { importKip, isKipConfig } from './kip'
@@ -683,23 +688,27 @@ function widgetProblem(raw: unknown): string | null {
   return null
 }
 
+// a read the plugin answered while a save was still being stored there
+const PENDING_NOTE =
+  '; the server was still storing a save, which may replace it; Load again later to see the newest'
+
 /** How long a Load waits for the saved layout, and
  *  Generate and a SKip import for the server's units (what has not come
  *  by then counts as not read): a newer one holds the older back. */
 const SERVER_DEADLINE_MS = 15_000
 
-/** The SK server's saved layout as this canvas knows it: still being
- *  read at start, unreadable, there but never shown, or none or shown
- *  (or written from here). */
-type SavedCopy = 'reading' | 'unread' | 'unseen' | 'known'
 // what Save asks before it writes over a saved layout not shown here
-const SAVE_OVER: Record<SavedCopy, string | null> = {
+const SAVE_OVER: Record<SavedCopyState, string | null> = {
   reading:
     'The SK server has not yet sent its saved layout, so it was never shown here. Save over it?',
   unread:
     'The layout saved on the SK server could not be read here. Save over it?',
   unseen:
     'The layout saved on the SK server was never loaded here. Save over it?',
+  pending:
+    'The SK server was still storing a save when it sent its layout, so the saved layout may not be the one shown here. Save over it?',
+  unsettled:
+    'A save that got no answer may still replace the layout on the SK server, so it may not be the one shown here. Save over it?',
   known: null
 }
 
@@ -952,18 +961,10 @@ export function App(): React.JSX.Element {
   // when there is none or it was shown here (or written from here) may
   // a Save go ahead without asking and a Push save over it; this holds
   // whichever Load, import or edit took the canvas first.
-  const savedCopy = useRef<SavedCopy>('reading')
-  // Each Save that stored and each Load that settled the saved copy: a
-  // Load sent before one cannot tell that none is saved now.
-  const copySettled = useRef(0)
-  // The saved copy as last shown or stored here: a Load that returns
-  // another one, even one overtaken by a newer Load, leaves Save asking.
-  const knownCopy = useRef<string | null>(null)
-  const settleCopy = (copy: string | null): void => {
-    knownCopy.current = copy
-    copySettled.current++
-    savedCopy.current = 'known'
-  }
+  const savedCopy = useRef(createSavedCopy()).current
+  // A read of the saved layout that a save overlapped is out of date,
+  // whatever else happened (serverWrites.ts).
+  const serverWrites = useRef(createServerWrites())
 
   // Restore previously-saved layout on first mount. Hydrates all
   // screens (multi-screen support); zones are pre-fetched for every
@@ -975,38 +976,61 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const claim = claimCanvas()
     const edited = editedSince()
+    const overwritten = serverWrites.current.since()
+    const read = savedCopy.read()
     // no deadline: nothing older waits for it, and a slow server's
     // layout still comes up
     void loadSavedLayout()
-      .then((saved) => {
+      .then(({ layout: saved, pending }) => {
+        const answer = read.answered(saved, pending)
         if (!saved) {
-          // none saved, unless a Load or a save meanwhile settled it
-          if (savedCopy.current === 'reading') savedCopy.current = 'known'
-          claim.none('')
+          // none saved, unless a save meanwhile stored one after the read
+          // or the one the plugin was still storing creates it
+          if (overwritten()) {
+            // a save that failed meanwhile leaves the server's copy unclear
+            savedCopy.move('reading', 'unseen')
+            claim.none('')
+            return
+          }
+          answer.settle()
+          // quiet unless the plugin was still storing a save
+          const msg = pending ? `no saved layout on server${PENDING_NOTE}` : ''
+          if (msg && claim.newest()) setFileMsg(msg)
+          claim.none(msg)
           return
         }
         // a layout that cannot be read fails here, before it takes over
         checkLayout(saved)
         // a Load or a save meanwhile already settled it
-        if (savedCopy.current === 'reading') savedCopy.current = 'unseen'
+        savedCopy.move('reading', 'unseen')
         // an edit made before the saved layout arrived stays; `note` is
         // what a Load or import that stepped aside meanwhile said
         claim.land((note) => {
+          // a save meanwhile may have replaced the copy read here; quiet
+          // once it went through, as its own message stays
+          if (overwritten())
+            return savedCopy.state() === 'known'
+              ? ''
+              : 'the saved layout was not restored, as a save ran meanwhile'
           if (edited()) {
-            if (savedCopy.current !== 'unseen') return ''
+            if (savedCopy.state() !== 'unseen') return ''
             return 'the saved layout was not restored, as the canvas was edited first; Load brings it back'
           }
           adoptLayoutRef.current?.(saved)
-          settleCopy(JSON.stringify(saved))
+          answer.landed()
           // quiet unless a Load or import that stepped aside said something
-          if (note) setFileMsg(`${note}restored the saved layout`)
+          if (note || pending)
+            setFileMsg(
+              `${note}restored the saved layout${pending ? PENDING_NOTE : ''}`
+            )
           return undefined
         })
       })
       .catch(() => {
+        read.failed()
         // nothing to restore: leave the empty default, but the server may
         // still hold a layout this canvas cannot show
-        if (savedCopy.current === 'reading') savedCopy.current = 'unread'
+        savedCopy.move('reading', 'unread')
         claim.none('')
       })
   }, [])
@@ -1874,6 +1898,8 @@ export function App(): React.JSX.Element {
   /* ---- file ops: save / load / export / import / clear ---- */
 
   const [fileMsg, setFileMsg] = useState<string | null>(null)
+  // a save of the layout that failed or got no answer, until one is stored
+  const [saveWarn, setSaveWarn] = useState<string | null>(null)
 
   /** One-shot migration for layouts saved under v0.1 schema:
    *
@@ -2093,9 +2119,16 @@ export function App(): React.JSX.Element {
     hydrateLayoutMeta(layoutDoc, paths, true)
   }, [paths])
 
+  /** The saved copy as Save and Push go by: one written or shown here
+   *  that a save with no answer may still replace is not known. */
+  const saveOver = (): SavedCopyState =>
+    savedCopy.state() === 'known' && serverWrites.current.unanswered()
+      ? 'unsettled'
+      : savedCopy.state()
+
   const onSave = async (): Promise<void> => {
     setFileMsg(null)
-    const ask = SAVE_OVER[savedCopy.current]
+    const ask = SAVE_OVER[saveOver()]
     if (ask) {
       setPendingConfirm({
         message: ask,
@@ -2107,12 +2140,52 @@ export function App(): React.JSX.Element {
     await saveToServer()
   }
 
-  const saveToServer = async (): Promise<void> => {
-    // the canvas as it is now: a confirmation may have waited
-    const doc = layoutDocRef.current
+  /** A save whose outcome the reads of the saved layout go by; one
+   *  with no answer may still be stored (serverWrites.ts). */
+  const saveTracked = async (layout: Layout): Promise<boolean> => {
+    const done = serverWrites.current.start()
     try {
-      await saveLayout(doc)
-      settleCopy(JSON.stringify(doc))
+      const { ordered } = await saveLayout(
+        layout,
+        deadlineSignal(SERVER_DEADLINE_MS)
+      )
+      done(ordered ? 'saved' : 'unordered')
+      // one that overlapped a save given up on settles nothing
+      if (!serverWrites.current.unanswered()) setSaveWarn(null)
+      return ordered
+    } catch (e) {
+      done(e instanceof SaveRefused ? 'refused' : 'unknown')
+      throw e
+    }
+  }
+
+  const warnSave = (what: string, e: unknown): void => {
+    const why = e instanceof Error ? e.message : String(e)
+    // a refused save leaves an earlier one with no answer as it was
+    const earlier = serverWrites.current.unanswered()
+      ? '; an earlier save got no answer and the server may still store it, until a Load settles that; Save again to store this one'
+      : ''
+    setSaveWarn(
+      e instanceof SaveRefused
+        ? `${what} failed: ${why}${earlier}`
+        : `${what} not confirmed: ${why}; the server may still store it, until a Load settles that; Save again to store it`
+    )
+  }
+
+  const saveToServer = async (): Promise<void> => {
+    try {
+      // the canvas as it is now: a confirmation may have waited
+      // bounded, as a Load is dropped while a save runs
+      const doc = layoutDocRef.current
+      const saving = savedCopy.save(JSON.stringify(doc))
+      let ordered: boolean
+      try {
+        ordered = await saveTracked(doc)
+      } catch (e) {
+        saving.ended()
+        throw e
+      }
+      saving.stored(ordered)
       // an import, a generation or an edit while the save ran is not in it
       setFileMsg(
         layoutDocRef.current === doc
@@ -2120,7 +2193,7 @@ export function App(): React.JSX.Element {
           : 'saved to SK server what was shown when Save was pressed; the layout changed since, Save again to store it'
       )
     } catch (e) {
-      setFileMsg(`save failed: ${e instanceof Error ? e.message : String(e)}`)
+      warnSave('save', e)
     }
   }
 
@@ -2133,6 +2206,36 @@ export function App(): React.JSX.Element {
     })
   }
 
+  const dropNote =
+    'load: dropped, a save ran meanwhile; Load again for the saved layout'
+
+  /** Has the plugin refuse the saves of this page that got no answer, so
+   *  none lands after a read. 'unfenced' when the plugin answered that it
+   *  cannot (an older plugin, a session that lost write access): the read
+   *  goes ahead, as it did before the fence, and says what may still land.
+   *  'failed' when the plugin could not be asked or could not record the
+   *  fence: the read still goes ahead, as the saved copy may be the one
+   *  thing worth seeing, and says the same. */
+  const settleSaves = async (
+    signal: AbortSignal
+  ): Promise<'settled' | 'unfenced' | 'failed'> => {
+    if (!serverWrites.current.unanswered()) return 'settled'
+    // the fence would refuse a save still on its way, which the operator
+    // waits for; the read is dropped anyway, as a save overlaps it
+    if (serverWrites.current.running()) return 'unfenced'
+    const done = serverWrites.current.fence()
+    try {
+      await fenceSaves(signal)
+      // every save sent before it is now stored or refused for good; the
+      // warning stays, as the canvas may still not be what was stored
+      done(true)
+      return 'settled'
+    } catch (e) {
+      done(false)
+      return e instanceof FenceUnavailable ? 'unfenced' : 'failed'
+    }
+  }
+
   const loadFromServer = async (): Promise<void> => {
     const claim = claimCanvas()
     const edited = editedSince()
@@ -2140,30 +2243,65 @@ export function App(): React.JSX.Element {
       if (claim.newest()) setFileMsg(msg)
       claim.none(msg)
     }
-    const settled = copySettled.current
-    const current = (): boolean => copySettled.current === settled
+    const deadline = deadlineSignal(SERVER_DEADLINE_MS)
+    // a save that starts while the fence runs, and even one refused in
+    // that time, means the canvas is newer than any read
+    const sinceStart = serverWrites.current.sinceSent()
+    const settled = await settleSaves(deadline)
+    const unsettled = settled !== 'settled'
+    const sinceRead = unsettled
+      ? serverWrites.current.sinceSent()
+      : serverWrites.current.since()
+    const overwritten = (): boolean => sinceStart() || sinceRead()
+    const caveat =
+      settled === 'unfenced'
+        ? '; a save that got no answer could not be settled and may still replace it on the server'
+        : settled === 'failed'
+          ? '; the server could not settle a save that got no answer, which may still replace it there'
+          : ''
+    // the read gets its own: a slow fence may have used up the first
+    const readDeadline = deadlineSignal(SERVER_DEADLINE_MS)
+    const read = savedCopy.read()
     try {
-      const saved = await loadSavedLayout(deadlineSignal(SERVER_DEADLINE_MS))
+      let reply: Awaited<ReturnType<typeof loadSavedLayout>>
+      try {
+        reply = await loadSavedLayout(readDeadline)
+      } catch (e) {
+        read.failed()
+        throw e
+      }
+      const { layout: saved, pending } = reply
+      const note = `${pending ? PENDING_NOTE : ''}${caveat}`
+      // recorded whether or not this copy is shown: the server's own may
+      // still change, so Save asks and Push does not save even when an
+      // edit or a newer import keeps the canvas as it is
+      const answer = read.answered(saved, pending)
+      if (overwritten()) {
+        nothing(dropNote)
+        return
+      }
       if (!saved) {
-        if (claim.newest() && current()) settleCopy(null)
-        nothing('no saved layout on server')
+        // a save that could not be settled may still create the file:
+        // saveOver() keeps asking while it has no answer
+        answer.settle()
+        nothing(`no saved layout on server${note}`)
         return
       }
       // the server holds a copy this canvas has not shown until it lands:
       // an edit or a newer import that keeps the canvas leaves Save asking.
-      // An answer that differs asks even if a newer Load or Save overtook
-      // it: without an order from the server, asking once is the safe side
-      if (JSON.stringify(saved) !== knownCopy.current) {
-        savedCopy.current = 'unseen'
-      }
+      // One that matches the known copy settles it whether or not it lands.
+      if (answer.matches) answer.settle()
       checkLayout(saved)
       claim.land((before) => {
         // an edit made while the server answered wins, as it does over
         // an import or a generation
         if (edited()) return 'load: dropped, the layout changed meanwhile'
+        if (overwritten()) return dropNote
         adoptLayoutRef.current?.(saved)
-        settleCopy(JSON.stringify(saved))
-        setFileMsg(`${before}loaded from SK server`)
+        // as above, saveOver() asks while a save may still replace it, and
+        // a read that found another copy while this one waited still counts
+        answer.landed()
+        setFileMsg(`${before}loaded from SK server${note}`)
         return undefined
       })
     } catch (e) {
@@ -2560,19 +2698,29 @@ export function App(): React.JSX.Element {
         setFileMsg(
           'pushed; not saved on the SK server, as the layout changed during the push'
         )
-      } else if (r.ok && savedCopy.current !== 'known') {
-        // the server's own copy was never shown here; Save asks first
+      } else if (r.ok && saveOver() !== 'known') {
+        // the server's own copy was never shown here, or may still be
+        // replaced; Save asks first
         setFileMsg(
-          'pushed; not saved on the SK server, whose saved layout was never shown here'
+          saveOver() === 'unsettled'
+            ? 'pushed; not saved on the SK server, where a save that got no answer may still land; Save to store it'
+            : saveOver() === 'pending'
+              ? 'pushed; not saved on the SK server, which was still storing a save when its layout was read; Save to store it'
+              : 'pushed; not saved on the SK server, whose saved layout was never shown here'
         )
       } else if (r.ok) {
         try {
-          await saveLayout(layoutDoc)
-          settleCopy(JSON.stringify(layoutDoc))
+          const saving = savedCopy.save(JSON.stringify(layoutDoc))
+          let ordered: boolean
+          try {
+            ordered = await saveTracked(layoutDoc)
+          } catch (e) {
+            saving.ended()
+            throw e
+          }
+          saving.stored(ordered)
         } catch (e) {
-          setFileMsg(
-            `pushed; saving on the SK server failed: ${e instanceof Error ? e.message : String(e)}`
-          )
+          warnSave('pushed; saving on the SK server', e)
         }
       }
     } catch (e) {
@@ -3011,6 +3159,13 @@ export function App(): React.JSX.Element {
       ok: false,
       text: shotErr,
       clear: () => setShotErr(null)
+    })
+  if (saveWarn)
+    notices.push({
+      key: 'save',
+      ok: false,
+      text: saveWarn,
+      clear: () => setSaveWarn(null)
     })
   if (fileMsg)
     notices.push({

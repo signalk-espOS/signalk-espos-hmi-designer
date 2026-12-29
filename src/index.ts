@@ -29,6 +29,15 @@ interface DiscoveredDevice {
 // stays so existing installs keep their saved layout and settings.
 const PLUGIN_ID = 'signalk-hmi-designer'
 const LAYOUT_FILE = 'layout.json'
+// The save order per designer page, kept beside the layout so a restart
+// does not let a save the plugin held back land.
+const ORDER_FILE = 'layout-order.json'
+// The pages whose order is kept, the ones that saved last; a page drops out
+// only after this many others saved since, long after any save of it could
+// still be on its way. Counted, not timed, so a clock step drops nothing.
+const ORDER_PAGES = 1000
+// how long a read of the layout waits for queued saves before it reads anyway
+const READ_WAIT_MS = 10_000
 
 /**
  * signalk-espos-manager's device broker (its src/broker/), present while
@@ -110,6 +119,14 @@ function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   })
 }
 
+/** The designer numbers its saves per page, so one it gave up on that
+ *  arrives after a later one was stored cannot replace it. */
+function saveOrder(req: Request): { page: string; seq: number } | undefined {
+  const m = /^([\w-]{1,64}):(\d{1,15})$/.exec(req.get('X-Save-Order') ?? '')
+  if (!m?.[1] || !m[2]) return undefined
+  return { page: m[1], seq: Number(m[2]) }
+}
+
 /**
  * SignalK plugin entry for the HMI Designer webapp.
  *
@@ -129,9 +146,112 @@ function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
  *   GET  /devices          — browses mDNS for panels, and for other
  *                            Signal K servers whose signalk-espos-hmi
  *                            displays the designer can push to.
+ *
+ *   GET/PUT /layout        — the saved layout; saves are stored in the
+ *                            order each page sent them (X-Save-Order).
+ *   POST /layout/fence     — refuses the saves a page sent so far, before
+ *                            it reads the saved layout.
  */
 const plugin = (app: ServerAPI): Plugin => {
   const remote = new RemoteAccess(() => app.getDataDirPath())
+  let layoutWrites: Promise<void> = Promise.resolve()
+  // The highest save number per designer page (X-Save-Order) that was
+  // stored or fenced; a save numbered at or below it is refused. Kept on
+  // disk, in the order the pages last saved, for the last ORDER_PAGES
+  // pages: dropping one sooner would let a save it holds back land.
+  let savedOrder: Map<string, number> | undefined
+  // Pages whose save was numbered but whose layout was not yet stored (a
+  // stop in between leaves them so): kept, so the saves they refuse stay
+  // refused, but not counted among the pages kept, so they cost no other
+  // page its place.
+  let openPages = new Set<string>()
+  const orderFile = (): string => path.join(app.getDataDirPath(), ORDER_FILE)
+  const loadOrder = async (): Promise<Map<string, number>> => {
+    if (savedOrder) return savedOrder
+    const loaded = new Map<string, number>()
+    const open = new Set<string>()
+    let text: string | undefined
+    try {
+      text = await fs.readFile(orderFile(), 'utf8')
+    } catch (err) {
+      // a read that failed is no empty order: left unset, the next save
+      // tries again and stores nothing meanwhile
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+    if (text !== undefined) {
+      const raw = JSON.parse(text) as unknown
+      const bad = (): Error => new Error(`${ORDER_FILE} holds no save order`)
+      if (Array.isArray(raw)) {
+        for (const e of raw as unknown[]) {
+          if (
+            !Array.isArray(e) ||
+            typeof e[0] !== 'string' ||
+            typeof e[1] !== 'number'
+          )
+            throw bad()
+          loaded.set(e[0], e[1])
+          if (e[2] === 1) open.add(e[0])
+        }
+      } else if (typeof raw === 'object' && raw !== null) {
+        // the first form, { page: { seq, at } }, from before the count
+        for (const [page, v] of Object.entries(raw)) {
+          const seq = (v as { seq?: unknown } | null)?.seq
+          if (typeof seq !== 'number') throw bad()
+          loaded.set(page, seq)
+        }
+      } else throw bad()
+    }
+    savedOrder = loaded
+    openPages = open
+    return loaded
+  }
+  const writeOrder = async (
+    next: Map<string, number>,
+    open: Set<string>
+  ): Promise<void> => {
+    const dir = app.getDataDirPath()
+    await fs.mkdir(dir, { recursive: true })
+    const tmp = `${orderFile()}.tmp`
+    // an older plugin reads the first two fields and ignores the mark
+    const rows = [...next].map(([p, n]) => (open.has(p) ? [p, n, 1] : [p, n]))
+    await fs.writeFile(tmp, JSON.stringify(rows))
+    await fs.rename(tmp, orderFile())
+    savedOrder = next
+    openPages = open
+  }
+  // The oldest pages go first, open ones aside: those are not counted.
+  const trimmed = (
+    order: Map<string, number>,
+    open: Set<string>
+  ): Map<string, number> => {
+    const next = new Map(order)
+    let counted = [...next.keys()].filter((p) => !open.has(p)).length
+    for (const p of next.keys()) {
+      if (counted <= ORDER_PAGES) break
+      if (open.has(p)) continue
+      next.delete(p)
+      counted--
+    }
+    return next
+  }
+  // Sets a page's number and writes the order out; the page moves to the
+  // end, as the one that saved last. `trim: false` is for a save whose
+  // layout is not written yet: the page stays open, and the oldest page is
+  // dropped only once that layout is in place (closeOrder), so a stop in
+  // between costs no other page its place.
+  const setOrder = async (
+    page: string,
+    seq: number,
+    trim = true
+  ): Promise<void> => {
+    const next = new Map(await loadOrder())
+    next.delete(page)
+    next.set(page, seq)
+    const open = new Set(openPages)
+    if (trim) open.delete(page)
+    else open.add(page)
+    await writeOrder(trim ? trimmed(next, open) : next, open)
+  }
   return {
     id: PLUGIN_ID,
     name: 'HMI Designer',
@@ -155,8 +275,8 @@ const plugin = (app: ServerAPI): Plugin => {
       // Anyone allowed to read the server may browse for panels and open
       // the saved layout; saving it and talking to a panel stay admin-only.
       // Servers before 2.34 have no access() and gate no plugin route.
-      const readable =
-        typeof router.access === 'function' ? router.access('readonly') : router
+      const gated = typeof router.access === 'function'
+      const readable = gated ? router.access('readonly') : router
       // Browse the LAN for cockpit panels so the webapp does not have to
       // guess a hostname. Devices advertise `_signalk-player._tcp`;
       // espOS names them per-MAC (espos-<mac4>), so no hardcoded default
@@ -255,6 +375,20 @@ const plugin = (app: ServerAPI): Plugin => {
       // so the webapp can reload its last-pushed layout after a
       // browser refresh.
       readable.get('/layout', async (_req: Request, res: Response) => {
+        // after the saves already accepted, so a read never returns a copy
+        // one of them is about to replace; bounded, so a stalled write
+        // does not keep the saved copy from being read
+        const caughtUp = await within(
+          layoutWrites.then(() => true),
+          READ_WAIT_MS,
+          false
+        )
+        // past the wait the copy on disk is still sent, as it may be the
+        // one thing worth seeing, but marked: a save ahead of the read may
+        // yet replace it, so the page must not take it as current
+        if (!caughtUp) res.set('X-Layout-Pending', '1')
+        // a cached answer revalidated later would keep the mark, or drop it
+        res.set('Cache-Control', 'no-store')
         try {
           const file = path.join(app.getDataDirPath(), LAYOUT_FILE)
           const data = await fs.readFile(file, 'utf-8')
@@ -274,22 +408,133 @@ const plugin = (app: ServerAPI): Plugin => {
 
       router.put('/layout', async (req: Request, res: Response) => {
         if (!req.body || typeof req.body !== 'object') {
-          res.status(400).json({ error: 'body must be JSON object' })
+          res
+            .status(400)
+            .json({ error: 'body must be JSON object', stored: false })
           return
         }
-        try {
+        const body = JSON.stringify(req.body)
+        // Only where the server gates plugin writes: elsewhere anyone could
+        // number a save after a page's and shut that page out for good, as
+        // with the fence below
+        const order = gated ? saveOrder(req) : undefined
+        // One write at a time, in the order the saves arrive: two at once
+        // would share the temporary file.
+        let superseded = false
+        const write = layoutWrites.then(async () => {
+          let before: Map<string, number> | undefined
+          let beforeOpen = openPages
+          if (order) {
+            before = await loadOrder()
+            beforeOpen = openPages
+            const known = before.get(order.page)
+            if (known !== undefined && order.seq <= known) {
+              superseded = true
+              return
+            }
+            // written before the layout, so no save it refuses can land
+            // after a restart
+            await setOrder(order.page, order.seq, false)
+          }
           const dir = app.getDataDirPath()
-          await fs.mkdir(dir, { recursive: true })
           const file = path.join(dir, LAYOUT_FILE)
           const tmp = `${file}.tmp`
-          await fs.writeFile(tmp, JSON.stringify(req.body))
-          await fs.rename(tmp, file)
-          res.json({ ok: true })
+          try {
+            await fs.mkdir(dir, { recursive: true })
+            await fs.writeFile(tmp, body)
+            await fs.rename(tmp, file)
+          } catch (err) {
+            // nothing was stored, so the order goes back as it was (a page
+            // it dropped included) and an earlier save of the page may
+            // still land; if even this fails, the order stays as written
+            if (before)
+              await writeOrder(before, beforeOpen).catch((e: Error) => {
+                app.error(`could not write ${ORDER_FILE}: ${e.message}`)
+              })
+            throw err
+          }
+          // only a numbered save loaded the order; one without a number
+          // must not fail over a file it never needed, once it is stored
+          const kept = order ? savedOrder : undefined
+          if (order && kept) {
+            const open = new Set(openPages)
+            open.delete(order.page)
+            // the save is stored; a page left open and a list one page too
+            // long until the next write are safe, so a failure here only
+            // waits for that one
+            await writeOrder(trimmed(kept, open), open).catch((e: Error) => {
+              app.error(`could not write ${ORDER_FILE}: ${e.message}`)
+            })
+          }
+        })
+        layoutWrites = write.catch(() => undefined)
+        try {
+          await write
+          if (superseded) {
+            res.status(409).json({
+              error:
+                'refused to keep the order: a later save from this page, or a Load, came first',
+              stored: false
+            })
+            return
+          }
+          // tells the page the order was held, which an older plugin does not
+          res.json(order ? { ok: true, ordered: true } : { ok: true })
         } catch (err) {
-          const e = err as Error
-          res.status(500).json({ error: e.message })
+          // nothing replaced the saved file: the rename is the last step
+          // the file system's message names server paths
+          app.error(`could not store the layout: ${(err as Error).message}`)
+          res
+            .status(500)
+            .json({ error: 'could not store the layout', stored: false })
         }
       })
+
+      // A page whose save got no answer asks for every save it sent so far
+      // to be refused from now on, so it can read the saved layout without
+      // one of them landing after the read. In turn with the writes, so a
+      // save already queued is stored or refused before this answers.
+      // A fence makes the plugin refuse, for good, the saves a page sent
+      // before it, so it is offered only where the server gates writes to
+      // plugin routes (2.34+, with access()): elsewhere anyone could shut a
+      // page out. There a Load goes ahead unfenced and says so.
+      if (gated) {
+        router.post('/layout/fence', async (req: Request, res: Response) => {
+          const order = saveOrder(req)
+          if (!order) {
+            res.status(400).json({ error: 'X-Save-Order must be <page>:<n>' })
+            return
+          }
+          const fence = layoutWrites.then(async () => {
+            const known = (await loadOrder()).get(order.page)
+            // written even when nothing rises, so the page moves to the
+            // newest end and is the last one to be dropped
+            await setOrder(
+              order.page,
+              known === undefined ? order.seq : Math.max(known, order.seq)
+            )
+          })
+          layoutWrites = fence.catch(() => undefined)
+          try {
+            await fence
+            res.json({ ok: true })
+          } catch (err) {
+            // the file system's message names server paths
+            app.error(
+              `could not write ${ORDER_FILE}: ${(err as Error).message}`
+            )
+            res.status(500).json({ error: 'could not keep the save order' })
+          }
+        })
+      } else {
+        // answered here rather than left to the server, so the page is
+        // sure to read it as "no fence" and go on with its Load
+        router.post('/layout/fence', (_req: Request, res: Response) => {
+          res
+            .status(404)
+            .json({ error: 'this server does not gate plugin writes' })
+        })
+      }
 
       // Forward arbitrary GET/POST to a device on the local network.
       // The webapp can't talk to a device directly because the browser
