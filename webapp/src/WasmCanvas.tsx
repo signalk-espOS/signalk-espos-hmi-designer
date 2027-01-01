@@ -244,7 +244,7 @@ const pushAllValues = (
         mod._jlp_set_value_float(pathPtr, v)
         mod._jlp_set_value_int(pathPtr, Math.round(v))
       } else if (typeof v === 'string' && mod._jlp_set_value_string) {
-        // The autopilot's state and mode.
+        // The autopilot's state, mode and available actions.
         const set = mod._jlp_set_value_string
         withCString(mod, v, (textPtr) => set(pathPtr, textPtr))
       }

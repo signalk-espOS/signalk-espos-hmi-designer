@@ -438,13 +438,16 @@ export interface RudderWidget extends WidgetCommon {
 export type AutopilotMode = 'auto' | 'wind' | 'track'
 
 /** Remote for the default autopilot through the Signal K v2 autopilot
- *  API: ±1/±10, standby, and auto, wind and track behind a confirming
- *  second tap. No `bind`: it reads steering.autopilot.state, mode,
- *  target and engaged and the heading of `heading_ref`. */
+ *  API: ±1/±10, standby, and auto, wind, track and tacking behind a
+ *  confirming second tap. No `bind`: it reads steering.autopilot.state,
+ *  mode, target, engaged and availableActions and the heading of
+ *  `heading_ref`. */
 export interface AutopilotWidget extends WidgetCommon {
   type: 'autopilot'
   /** Mode buttons beside standby (device default: all three). */
   modes?: AutopilotMode[]
+  /** Tack buttons while the pilot can tack (device default true). */
+  tack?: boolean
   heading_ref?: 'magnetic' | 'true'
 }
 
@@ -1120,21 +1123,28 @@ export function isHelloResponse(v: unknown): v is HelloResponse {
   return true
 }
 
-/** A tile records its reading only on a panel that lists `history_s`
- *  for that kind: a panel refuses fields it does not advertise. */
-export function withoutUnadvertisedHistory(
+/** The widget without `history_s` or `tack` when the panel does not list
+ *  that field for its kind: a panel refuses fields it does not advertise. */
+export function withoutUnadvertisedFields(
   w: Widget,
   hello: HelloResponse | null | undefined
 ): Widget {
+  if (!hello) return w
+  const listed = (field: string): boolean =>
+    hello.widgets[w.type]?.fields.includes(field) ?? false
+  if (w.type === 'autopilot') {
+    if (w.tack === undefined || listed('tack')) return w
+    const { tack: _dropped, ...rest } = w
+    return rest
+  }
   if (w.type !== 'value' && w.type !== 'arc' && w.type !== 'bar') return w
-  if (w.history_s === undefined || !hello) return w
-  if (hello.widgets[w.type]?.fields.includes('history_s')) return w
+  if (w.history_s === undefined || listed('history_s')) return w
   const { history_s: _dropped, ...rest } = w
   return rest
 }
 
-/** The layout as a panel that may not take `history_s` should get it. */
-export function layoutWithoutUnadvertisedHistory(
+/** The layout with each widget as the panel can take it. */
+export function layoutWithoutUnadvertisedFields(
   layout: Layout,
   hello: HelloResponse | null | undefined
 ): Layout {
@@ -1142,7 +1152,7 @@ export function layoutWithoutUnadvertisedHistory(
     ...layout,
     screens: layout.screens.map((s) => ({
       ...s,
-      widgets: s.widgets.map((w) => withoutUnadvertisedHistory(w, hello))
+      widgets: s.widgets.map((w) => withoutUnadvertisedFields(w, hello))
     }))
   }
 }

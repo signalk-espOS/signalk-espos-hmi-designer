@@ -152,7 +152,10 @@ export function fixedSourcesOf(w: Widget): FixedSource[] {
         plain('steering.autopilot.mode'),
         plain('steering.autopilot.target'),
         plain('steering.autopilot.engaged'),
-        plain(headingPath(w.heading_ref !== 'true'))
+        plain(headingPath(w.heading_ref !== 'true')),
+        ...(w.tack === false
+          ? []
+          : [plain('steering.autopilot.availableActions')])
       ]
     case 'heading_tape': {
       const mag = w.heading_ref !== 'true'

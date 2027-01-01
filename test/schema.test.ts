@@ -293,6 +293,7 @@ describe('helm widgets', () => {
         h: 260,
         label: 'Autopilot',
         modes: ['auto', 'wind'],
+        tack: false,
         heading_ref: 'true'
       },
       {

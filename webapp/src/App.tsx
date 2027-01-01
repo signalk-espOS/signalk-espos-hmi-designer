@@ -129,9 +129,9 @@ import type {
   NotificationSound
 } from './schema'
 import {
-  layoutWithoutUnadvertisedHistory,
+  layoutWithoutUnadvertisedFields,
   layoutWithoutUnadvertisedTabFaces,
-  withoutUnadvertisedHistory
+  withoutUnadvertisedFields
 } from './schema'
 import './app.css'
 
@@ -1491,7 +1491,7 @@ export function App(): React.JSX.Element {
         displayH,
         (statusOverlay ? STATUS_OVERLAY_HEIGHT : 0) + tabStripSpace
       )
-      const w = withoutUnadvertisedHistory(made, hello)
+      const w = withoutUnadvertisedFields(made, hello)
       setSelectedId(w.id)
       return { ...prev, widgets: [...prev.widgets, w] }
     })
@@ -2675,7 +2675,7 @@ export function App(): React.JSX.Element {
       return
     }
     const payload = layoutWithoutUnadvertisedTabFaces(
-      layoutWithoutUnadvertisedHistory(withVoice, targetHello),
+      layoutWithoutUnadvertisedFields(withVoice, targetHello),
       targetHello
     )
     // A panel that does not report stale_s would ignore it; leave it out
