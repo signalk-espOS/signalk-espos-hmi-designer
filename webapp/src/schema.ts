@@ -439,9 +439,10 @@ export type AutopilotMode = 'auto' | 'wind' | 'track'
 
 /** Remote for the default autopilot through the Signal K v2 autopilot
  *  API: ±1/±10, standby, and auto, wind, track and tacking behind a
- *  confirming second tap. No `bind`: it reads steering.autopilot.state,
- *  mode, target, engaged and availableActions and the heading of
- *  `heading_ref`. */
+ *  confirming second tap. With room for it, a half circle shows the set
+ *  course against the heading, the rudder and the next waypoint. No
+ *  `bind`: it reads steering.autopilot.*, the heading of `heading_ref`,
+ *  the rudder, the apparent wind and the active course. */
 export interface AutopilotWidget extends WidgetCommon {
   type: 'autopilot'
   /** Mode buttons beside standby (device default: all three). */

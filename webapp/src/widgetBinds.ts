@@ -1,3 +1,4 @@
+import { resolveBindPath } from './api'
 import type { TankWidget, Widget, WidgetKind } from './schema'
 
 /** Every SK path a widget binds. Top-level for most kinds; the
@@ -131,6 +132,26 @@ export interface FixedSource {
 
 const plain = (p: string): FixedSource => ({ bind: p, key: p })
 
+/** The object values the field sources read and the server's path list
+ *  (`known`) lacks: the course API sends navigation.course.activeRoute on
+ *  the stream only. One inside a known path stays out, or it would hide
+ *  the path the server sends. */
+export function objectPathsOf(
+  sources: readonly FixedSource[],
+  known: readonly string[]
+): string[] {
+  const server = new Set(known)
+  const out = new Set<string>()
+  for (const { key } of sources) {
+    const at = key.indexOf('#')
+    if (at < 0) continue
+    const path = key.slice(0, at)
+    if (server.has(path)) continue
+    if (resolveBindPath(path, server).fieldPath.length === 0) out.add(path)
+  }
+  return [...out]
+}
+
 const AUTOPILOT_PATHS = [
   'steering.autopilot.target',
   'steering.autopilot.mode',
@@ -146,17 +167,36 @@ const headingPath = (mag: boolean): string =>
  *  every other kind. */
 export function fixedSourcesOf(w: Widget): FixedSource[] {
   switch (w.type) {
-    case 'autopilot':
+    case 'autopilot': {
+      const mag = w.heading_ref !== 'true'
       return [
         plain('steering.autopilot.state'),
         plain('steering.autopilot.mode'),
         plain('steering.autopilot.target'),
         plain('steering.autopilot.engaged'),
-        plain(headingPath(w.heading_ref !== 'true')),
+        plain(headingPath(mag)),
         ...(w.tack === false
           ? []
-          : [plain('steering.autopilot.availableActions')])
+          : [plain('steering.autopilot.availableActions')]),
+        plain('steering.rudderAngle'),
+        plain('environment.wind.angleApparent'),
+        plain(
+          mag
+            ? 'navigation.course.calcValues.bearingMagnetic'
+            : 'navigation.course.calcValues.bearingTrue'
+        ),
+        plain('navigation.course.calcValues.distance'),
+        plain('navigation.course.calcValues.crossTrackError'),
+        plain('navigation.course.calcValues.timeToGo'),
+        ...['pointIndex', 'pointTotal'].map((f) => ({
+          bind: `navigation.course.activeRoute.${f}`,
+          key: `navigation.course.activeRoute#${f}`
+        })),
+        plain('steering.autopilot.target.headingMagnetic'),
+        plain('steering.autopilot.target.headingTrue'),
+        plain('navigation.magneticVariation')
       ]
+    }
     case 'heading_tape': {
       const mag = w.heading_ref !== 'true'
       const markers = w.markers ?? ['cog', 'waypoint', 'autopilot']

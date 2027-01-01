@@ -35,7 +35,12 @@ import { Popover } from './Popover'
 import { fitTabs } from './fitTabs'
 import { formatPathValue, type PathInfo } from './pathSearch'
 import { UI_ICONS } from './uiIcons'
-import { bindsOf, fixedSourcesOf, type SideBindField } from './widgetBinds'
+import {
+  bindsOf,
+  fixedSourcesOf,
+  objectPathsOf,
+  type SideBindField
+} from './widgetBinds'
 import { WidgetSheet, kindHasData, type SheetTab } from './WidgetSheet'
 import { KIND_INFO, kindMatches } from './widgetIcons'
 import {
@@ -314,7 +319,13 @@ function defaultWidget(
     case 'rudder':
       return { ...base, type: 'rudder', w: 300, h: 220, label: 'Rudder' }
     case 'autopilot':
-      return { ...base, type: 'autopilot', w: 320, h: 260, label: 'Autopilot' }
+      return {
+        ...base,
+        type: 'autopilot',
+        w: Math.min(360, displayW),
+        h: 320,
+        label: 'Autopilot'
+      }
     case 'heading_tape':
       return { ...base, type: 'heading_tape', w: 480, h: 110, label: '' }
     // Big enough for a few tiles around the boat and the zoom buttons.
@@ -1261,7 +1272,11 @@ export function App(): React.JSX.Element {
     () => [...boundPaths, ...fixedSources.map((f) => f.bind)],
     [boundPaths, fixedSources]
   )
-  const liveValues = useSkValues(subscribedPaths, paths)
+  const knownPaths = useMemo(
+    () => [...paths, ...objectPathsOf(fixedSources, paths)],
+    [paths, fixedSources]
+  )
+  const liveValues = useSkValues(subscribedPaths, knownPaths)
   // A field of an object value reaches the preview under the panel's
   // name for it (navigation.attitude#roll).
   const skValues = useMemo(() => {
