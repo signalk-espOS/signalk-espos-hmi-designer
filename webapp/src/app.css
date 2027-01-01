@@ -1280,6 +1280,12 @@ button.danger,
   border-radius: 9px;
   font-size: 13px;
 }
+/* A list without color swatches: the name takes their column too. */
+.zones li > span:first-child {
+  grid-column: 1 / 3;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .zones i {
   width: 14px;
   height: 14px;
