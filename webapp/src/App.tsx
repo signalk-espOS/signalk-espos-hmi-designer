@@ -323,7 +323,7 @@ function defaultWidget(
         ...base,
         type: 'autopilot',
         w: Math.min(360, displayW),
-        h: 320,
+        h: Math.min(320, displayH - reservedH),
         label: 'Autopilot'
       }
     case 'heading_tape':
