@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   getNestedField,
   isNestedBind,
-  resolveBindPath
+  resolveBindPath,
+  wholeValue
 } from '../webapp/src/api'
 
 describe('resolveBindPath', () => {
@@ -103,6 +104,16 @@ describe('isNestedBind', () => {
 
   it('cannot tell before the path list has loaded', () => {
     expect(isNestedBind('navigation.position.latitude', [])).toBe(false)
+  })
+})
+
+describe('wholeValue', () => {
+  it('reads an array as its JSON text and keeps the rest', () => {
+    expect(wholeValue(['tack', 'gybe'])).toBe('["tack","gybe"]')
+    expect(wholeValue([])).toBe('[]')
+    expect(wholeValue('wind')).toBe('wind')
+    expect(wholeValue(0.5)).toBe(0.5)
+    expect(wholeValue(null)).toBeNull()
   })
 })
 

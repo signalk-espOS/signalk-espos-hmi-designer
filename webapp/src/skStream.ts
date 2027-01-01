@@ -3,6 +3,7 @@ import {
   fetchNotifications,
   getNestedField,
   resolveBindPath,
+  wholeValue,
   type NotificationRow,
   type SkValue
 } from './api'
@@ -12,7 +13,7 @@ export type { SkValue } from './api'
 interface DeltaMessage {
   context?: string
   updates?: Array<{
-    values?: Array<{ path: string; value: SkValue }>
+    values?: Array<{ path: string; value: SkValue | unknown[] }>
   }>
 }
 
@@ -109,7 +110,7 @@ export function useSkValues(
               next.set(
                 r.bind,
                 r.fieldPath.length === 0
-                  ? v.value
+                  ? wholeValue(v.value)
                   : getNestedField(v.value, r.fieldPath)
               )
             }

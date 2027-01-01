@@ -1350,11 +1350,24 @@ export function WidgetSheet(props: {
                     </label>
                   )
                 })}
+                <label>
+                  Tack buttons
+                  <input
+                    type="checkbox"
+                    checked={selected.tack ?? true}
+                    onChange={(e) =>
+                      updateWidget(selected.id, {
+                        tack: e.target.checked ? undefined : false
+                      })
+                    }
+                  />
+                </label>
                 <p className="muted small">
                   Drives the server&apos;s default autopilot through the Signal
-                  K autopilot API. Standby acts at once; Auto, Wind and Track
-                  need a second tap to confirm. The preview shows the buttons
-                  but sends nothing.
+                  K autopilot API. Standby acts at once; Auto, Wind, Track and
+                  tacking need a second tap to confirm. The tack buttons show
+                  only while the pilot can tack, on a tile at least 216 px high.
+                  The preview shows the buttons but sends nothing.
                 </p>
               </>
             )}

@@ -566,6 +566,12 @@ export function getNestedField(
   return null
 }
 
+/** A whole delta value as a bind takes it. An array (the autopilot's
+ *  available actions) reads as its JSON text, as the panel keeps it. */
+export function wholeValue(value: SkValue | unknown[]): SkValue {
+  return Array.isArray(value) ? JSON.stringify(value) : value
+}
+
 /** Fetch metadata for a SK path. Returns null on 404 / non-200. */
 export async function fetchPathMeta(skPath: string): Promise<PathMeta | null> {
   // Sentinel binds (`@drop_here`) are local device actions, not SignalK
