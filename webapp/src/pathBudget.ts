@@ -1,15 +1,27 @@
-import type { Screen, Widget, WidgetKind } from './schema'
+import type { HelloResponse, Screen, Widget, WidgetKind } from './schema'
 import { bindsOf, fixedSourcesOf } from './widgetBinds'
 
-/** How many Signal K subscriptions an espOS panel holds (espOS's
- *  ESPOS_SK_MAX_SUBS). Change it here when espOS raises it. */
+/** How many Signal K subscriptions a panel held before it reported its
+ *  own number: espOS's default of 48. */
 export const PANEL_SUBSCRIPTIONS = 48
 /** The ones the panel takes for itself: notifications.*,
  *  environment.mode and, until its clock is set, navigation.datetime. */
 export const PANEL_OWN_SUBSCRIPTIONS = 3
-/** What a layout may use on one screen. */
+/** What a layout may use on one screen of a panel that does not say. */
 export const LAYOUT_SUBSCRIPTIONS =
   PANEL_SUBSCRIPTIONS - PANEL_OWN_SUBSCRIPTIONS
+
+/** The paths a screen of this panel may bind: what its /hello reports,
+ *  else what older firmware holds. Without an answer from the panel the
+ *  smaller number is the safe one to warn at. */
+export function layoutSubscriptions(
+  hello: HelloResponse | null | undefined
+): number {
+  const n = hello?.display?.subscriptions
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0
+    ? n
+    : LAYOUT_SUBSCRIPTIONS
+}
 
 // The kinds whose binds the panel subscribes; a button only writes its
 // bind, and an alert or a notifications list read the panel's own

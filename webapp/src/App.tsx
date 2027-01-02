@@ -125,7 +125,11 @@ import { createSavedCopy, type SavedCopyState } from './savedCopy'
 import { createReplacements, type Claim } from './replacements'
 import { generateMetaPaths, generateScreens } from './generate'
 import { importKip, isKipConfig } from './kip'
-import { budgetWarning, screensOverBudget } from './pathBudget'
+import {
+  budgetWarning,
+  layoutSubscriptions,
+  screensOverBudget
+} from './pathBudget'
 import type {
   Layout,
   Screen,
@@ -1923,20 +1927,21 @@ export function App(): React.JSX.Element {
   // hides this warning until the count changes, and a count that
   // changes back warns again.
   const budgetHello = connectedUrl === deviceUrl ? hello : null
-  const overBudget = useMemo(
-    () =>
-      budgetWarning(
-        screensOverBudget(
-          screens.map((s) => ({
-            ...s,
-            widgets: s.widgets.map((w) =>
-              withoutUnadvertisedFields(w, budgetHello)
-            )
-          }))
-        )
+  const overBudget = useMemo(() => {
+    const limit = layoutSubscriptions(budgetHello)
+    return budgetWarning(
+      screensOverBudget(
+        screens.map((s) => ({
+          ...s,
+          widgets: s.widgets.map((w) =>
+            withoutUnadvertisedFields(w, budgetHello)
+          )
+        })),
+        limit
       ),
-    [screens, budgetHello]
-  )
+      limit
+    )
+  }, [screens, budgetHello])
   const [budgetDismissed, setBudgetDismissed] = useState<string | null>(null)
   useEffect(() => {
     setBudgetDismissed((d) => (d === overBudget ? d : null))
