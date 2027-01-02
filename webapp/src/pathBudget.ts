@@ -45,6 +45,51 @@ const ANCHOR_PATHS: Partial<Record<WidgetKind, readonly string[]>> = {
   ]
 }
 
+// The autopilot tile subscribes only what its size has room for, as the
+// firmware's pilot_binds() and fit_of() in helm_widgets.cpp decide.
+function autopilotSubscriptions(w: Widget): string[] {
+  if (w.type !== 'autopilot') return []
+  const mag = w.heading_ref !== 'true'
+  const width = Math.max(w.w || 320, 200)
+  const height = Math.max(w.h || 260, 140)
+  const bh = height >= 260 ? 52 : 44
+  const readH = Math.max(0, height - 8 - 2 * bh - 6 - 6 - 30)
+  const out = [
+    'steering.autopilot.state',
+    'steering.autopilot.mode',
+    'steering.autopilot.target',
+    'steering.autopilot.engaged',
+    mag ? 'navigation.headingMagnetic' : 'navigation.headingTrue',
+    'steering.autopilot.target.headingMagnetic',
+    'steering.autopilot.target.headingTrue',
+    'navigation.magneticVariation'
+  ]
+  if (w.tack !== false) out.push('steering.autopilot.availableActions')
+  if (readH >= 14 + 72) out.push('steering.rudderAngle')
+  if (readH >= 64) out.push('navigation.course.calcValues.distance')
+  if (readH >= 72) {
+    out.push(
+      'environment.wind.angleApparent',
+      mag
+        ? 'navigation.course.calcValues.bearingMagnetic'
+        : 'navigation.course.calcValues.bearingTrue'
+    )
+  }
+  const waypoint =
+    (width >= 300 && readH >= 114) ||
+    readH >= width / 2 + 59 ||
+    (width >= 680 && readH >= 72)
+  if (waypoint) {
+    out.push(
+      'navigation.course.calcValues.crossTrackError',
+      'navigation.course.calcValues.timeToGo',
+      'navigation.course.activeRoute#pointIndex',
+      'navigation.course.activeRoute#pointTotal'
+    )
+  }
+  return out
+}
+
 // An @ bind is fed by the panel itself.
 const fromServer = (key: string): boolean => !key.startsWith('@')
 
@@ -54,7 +99,9 @@ const fromServer = (key: string): boolean => !key.startsWith('@')
 export function subscriptionsOf(w: Widget): string[] {
   const out = [
     ...(SUBSCRIBING_KINDS.has(w.type) ? bindsOf(w) : []),
-    ...fixedSourcesOf(w).map((s) => s.key),
+    ...(w.type === 'autopilot'
+      ? autopilotSubscriptions(w)
+      : fixedSourcesOf(w).map((s) => s.key)),
     ...(ANCHOR_PATHS[w.type] ?? [])
   ]
   return out.filter(fromServer)

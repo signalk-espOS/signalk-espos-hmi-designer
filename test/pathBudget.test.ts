@@ -45,6 +45,21 @@ describe('panel subscription budget', () => {
     ])
   })
 
+  it('counts an autopilot tile by what its size has room for', () => {
+    // 13 at the default size, as JLP-PROTOCOL.md says; 17 with the waypoint
+    expect(
+      subscriptionsOf(widget({ type: 'autopilot', w: 320, h: 260 }))
+    ).toHaveLength(13)
+    expect(
+      subscriptionsOf(widget({ type: 'autopilot', w: 320, h: 400 }))
+    ).toHaveLength(17)
+    expect(
+      subscriptionsOf(
+        widget({ type: 'autopilot', w: 200, h: 140, tack: false })
+      )
+    ).toHaveLength(8)
+  })
+
   it('takes the recorded paths of trends and history tiles', () => {
     expect(
       recordedOf(widget({ type: 'value', bind: 'a.b', history_s: 600 }))
