@@ -159,6 +159,15 @@ const AUTOPILOT_PATHS = [
   'steering.autopilot.state'
 ]
 
+// The target under names that say its reference, and the variation that
+// turns it into the other one: the firmware reads them to place the target
+// in the reference of heading_ref.
+const TARGET_REF_PATHS = [
+  'steering.autopilot.target.headingMagnetic',
+  'steering.autopilot.target.headingTrue',
+  'navigation.magneticVariation'
+]
+
 const headingPath = (mag: boolean): string =>
   mag ? 'navigation.headingMagnetic' : 'navigation.headingTrue'
 
@@ -192,9 +201,7 @@ export function fixedSourcesOf(w: Widget): FixedSource[] {
           bind: `navigation.course.activeRoute.${f}`,
           key: `navigation.course.activeRoute#${f}`
         })),
-        plain('steering.autopilot.target.headingMagnetic'),
-        plain('steering.autopilot.target.headingTrue'),
-        plain('navigation.magneticVariation')
+        ...TARGET_REF_PATHS.map(plain)
       ]
     }
     case 'heading_tape': {
@@ -225,7 +232,8 @@ export function fixedSourcesOf(w: Widget): FixedSource[] {
               : 'environment.wind.directionTrue'
           )
         )
-      if (markers.includes('autopilot')) out.push(...AUTOPILOT_PATHS.map(plain))
+      if (markers.includes('autopilot'))
+        out.push(...[...AUTOPILOT_PATHS, ...TARGET_REF_PATHS].map(plain))
       return out
     }
     case 'wind': {
