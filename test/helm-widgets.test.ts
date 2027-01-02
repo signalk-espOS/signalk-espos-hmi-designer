@@ -108,7 +108,10 @@ describe('fixedSourcesOf for the helm widgets', () => {
       'navigation.headingMagnetic',
       'navigation.courseOverGroundMagnetic',
       'navigation.course.calcValues.bearingMagnetic',
-      ...AP
+      ...AP,
+      'steering.autopilot.target.headingMagnetic',
+      'steering.autopilot.target.headingTrue',
+      'navigation.magneticVariation'
     ])
   })
 
