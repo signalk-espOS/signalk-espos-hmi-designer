@@ -861,6 +861,9 @@ export interface HelloResponse {
     digit_font_sizes?: number[]
     /** The device takes the layout's `stale_s`. */
     stale_s?: boolean
+    /** How many paths a screen may bind, counted with every screen's
+     *  histories; absent on firmware that holds 45. */
+    subscriptions?: number
   }
   widgets: Record<string, { fields: string[] }>
   active_layout_name?: string

@@ -3,6 +3,7 @@ import type { Screen, Widget } from '../webapp/src/schema'
 import {
   LAYOUT_SUBSCRIPTIONS,
   budgetWarning,
+  layoutSubscriptions,
   recordedOf,
   screensOverBudget,
   subscriptionsOf
@@ -100,6 +101,25 @@ describe('panel subscription budget', () => {
     expect(budgetWarning([])).toBeNull()
     expect(budgetWarning([{ index: 1, title: '', count: 50 }])).toContain(
       'screen 2 (50)'
+    )
+  })
+
+  it('takes the limit the panel reports, else the old one', () => {
+    const hello = (subscriptions?: unknown) =>
+      ({
+        schema: 1,
+        display: { w: 1024, h: 600, subscriptions },
+        widgets: {}
+      }) as unknown as Parameters<typeof layoutSubscriptions>[0]
+    expect(layoutSubscriptions(hello(125))).toBe(125)
+    expect(layoutSubscriptions(hello())).toBe(45)
+    expect(layoutSubscriptions(hello('125'))).toBe(45)
+    expect(layoutSubscriptions(hello(-1))).toBe(45)
+    expect(layoutSubscriptions(null)).toBe(45)
+    const busy = [screen('Nav', values(100))]
+    expect(screensOverBudget(busy, layoutSubscriptions(hello(125)))).toEqual([])
+    expect(budgetWarning(screensOverBudget(busy, 93), 93)).toContain(
+      'follow 93 Signal K paths'
     )
   })
 })
