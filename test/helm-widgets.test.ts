@@ -6,7 +6,11 @@ import {
   layoutWithoutUnadvertisedFields,
   withoutUnadvertisedFields
 } from '../webapp/src/schema'
-import { fixedSourcesOf, SAIL_KINDS } from '../webapp/src/widgetBinds'
+import {
+  fixedSourcesOf,
+  objectPathsOf,
+  SAIL_KINDS
+} from '../webapp/src/widgetBinds'
 import { KIND_INFO } from '../webapp/src/widgetIcons'
 
 const APP = readFileSync(
@@ -51,11 +55,46 @@ describe('fixedSourcesOf for the helm widgets', () => {
       'steering.autopilot.target',
       'steering.autopilot.engaged',
       'navigation.headingMagnetic',
-      'steering.autopilot.availableActions'
+      'steering.autopilot.availableActions',
+      'steering.rudderAngle',
+      'environment.wind.angleApparent',
+      'navigation.course.calcValues.bearingMagnetic',
+      'navigation.course.calcValues.distance',
+      'navigation.course.calcValues.crossTrackError',
+      'navigation.course.calcValues.timeToGo',
+      'navigation.course.activeRoute.pointIndex',
+      'navigation.course.activeRoute.pointTotal',
+      'steering.autopilot.target.headingMagnetic',
+      'steering.autopilot.target.headingTrue',
+      'navigation.magneticVariation'
     ])
-    expect(binds(widget({ type: 'autopilot', heading_ref: 'true' }))).toContain(
-      'navigation.headingTrue'
+    const north = binds(widget({ type: 'autopilot', heading_ref: 'true' }))
+    expect(north).toContain('navigation.headingTrue')
+    expect(north).toContain('navigation.course.calcValues.bearingTrue')
+  })
+
+  it('names the route point as the field subjects the renderer knows', () => {
+    const keys = fixedSourcesOf(widget({ type: 'autopilot' })).map((s) => s.key)
+    expect(keys).toContain('navigation.course.activeRoute#pointIndex')
+    expect(keys).toContain('navigation.course.activeRoute#pointTotal')
+  })
+
+  it('names the route object, which the path list lacks', () => {
+    const sources = fixedSourcesOf(widget({ type: 'autopilot' }))
+    const known = ['navigation.course.calcValues.distance']
+    expect(objectPathsOf(sources, known)).toEqual([
+      'navigation.course.activeRoute'
+    ])
+    expect(
+      objectPathsOf(sources, [...known, 'navigation.course.activeRoute'])
+    ).toEqual([])
+  })
+
+  it('leaves out an object the server sends as part of another path', () => {
+    const sources = fixedSourcesOf(
+      widget({ type: 'position', bind: 'custom.fix.position' })
     )
+    expect(objectPathsOf(sources, ['custom.fix'])).toEqual([])
   })
 
   it('leaves the available actions alone without the tack buttons', () => {
