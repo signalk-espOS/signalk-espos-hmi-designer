@@ -125,6 +125,7 @@ import { createSavedCopy, type SavedCopyState } from './savedCopy'
 import { createReplacements, type Claim } from './replacements'
 import { generateMetaPaths, generateScreens } from './generate'
 import { importKip, isKipConfig } from './kip'
+import { budgetWarning, screensOverBudget } from './pathBudget'
 import type {
   Layout,
   Screen,
@@ -1915,6 +1916,31 @@ export function App(): React.JSX.Element {
   const [fileMsg, setFileMsg] = useState<string | null>(null)
   // a save of the layout that failed or got no answer, until one is stored
   const [saveWarn, setSaveWarn] = useState<string | null>(null)
+  // A panel follows only so many paths; past that a value shows no
+  // reading. Count what the connected panel would be sent, without the
+  // fields it does not list; for another address the fields are not
+  // known yet, so count them all rather than miss a screen. Dismissing
+  // hides this warning until the count changes, and a count that
+  // changes back warns again.
+  const budgetHello = connectedUrl === deviceUrl ? hello : null
+  const overBudget = useMemo(
+    () =>
+      budgetWarning(
+        screensOverBudget(
+          screens.map((s) => ({
+            ...s,
+            widgets: s.widgets.map((w) =>
+              withoutUnadvertisedFields(w, budgetHello)
+            )
+          }))
+        )
+      ),
+    [screens, budgetHello]
+  )
+  const [budgetDismissed, setBudgetDismissed] = useState<string | null>(null)
+  useEffect(() => {
+    setBudgetDismissed((d) => (d === overBudget ? d : null))
+  }, [overBudget])
 
   /** One-shot migration for layouts saved under v0.1 schema:
    *
@@ -3181,6 +3207,13 @@ export function App(): React.JSX.Element {
       ok: false,
       text: saveWarn,
       clear: () => setSaveWarn(null)
+    })
+  if (overBudget && overBudget !== budgetDismissed)
+    notices.push({
+      key: 'budget',
+      ok: false,
+      text: overBudget,
+      clear: () => setBudgetDismissed(overBudget)
     })
   if (fileMsg)
     notices.push({
